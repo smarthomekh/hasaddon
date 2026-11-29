@@ -1,60 +1,75 @@
-<tr class="config_section"><td colspan="4">MQTT</td></tr>
-    {% for t in o.MQTT %}
-    <tr class="config_item">
-        <td class="config_label">{{ t }}</td>
-        {% if t=="enabled": %}
-        <td class="config_input"><input type="checkbox" name="MQTT.{{ t }}" value="1" {{ 'checked ' if o.MQTT[t] else ' ' }}  > &nbsp;&nbsp;<em>(need restart)</em></td>
-        {% else %}
-        <td class="config_input"><input type="text" value="{{ o.MQTT[t] }}" class="form-control input-sm" name="MQTT.{{ t }}" ></td>
-        {% endif %}
-        <td colspan="2">
-    </tr>
-    {% endfor %}
+{% macro sw(name, on) %}<label class="sw"><input type="checkbox" name="{{ name }}" value="1" {{ 'checked' if on else '' }}><span class="track"></span></label>{% endmacro %}
 
-<tr class="config_section"><td colspan="4">DOMAINS</td></tr>
-    {% for t in o.components %}
-    <tr class="config_item">
-        <td class="config_label">{{ t }}</td>
-        <td class="config_input"><input type="checkbox" name="components.{{ t }}" value="1" {{ 'checked ' if o.components[t] else ' ' }}  ></td>
-        <td colspan="2">
-    </tr>
-    {% endfor %}
+<form id="config-form" action="saveconfig" method="get" style="display:flex;flex-direction:column;min-height:0;flex:1">
+  <div class="d-head">
+    <h2>Settings</h2>
+    <button type="button" class="icon-btn" data-act="close-drawer" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
 
-<tr class="config_section"><td colspan="4">TRANSLATIONS</td></tr>
-    {% for t in o.translations %}
-    <tr class="config_item">
-        <td class="config_label">{{ t | replace("text_","") | upper }}</td>
-        <td class="config_input"><input type="text" value="{{ o.translations[t] }}" class="form-control input-sm" name="translations.{{ t }}" ></td>
-        <td colspan="2">
-    </tr>
-    {% endfor %}
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="general" aria-selected="true">General</button>
+    <button type="button" role="tab" data-tab="devices" aria-selected="false">Devices</button>
+    <button type="button" role="tab" data-tab="mqtt" aria-selected="false">MQTT</button>
+    <button type="button" role="tab" data-tab="labels" aria-selected="false">Labels</button>
+  </div>
 
-<tr class="config_section"><td colspan="4">Misc</td></tr>
-    <tr class="config_item">
-        <td class="config_label">Max retry</td>
-        <td class="config_input"><input type="text" value="{{ o.max_retry }}" class="form-control input-sm" name="max_retry" ></td>
-        <td colspan="2">
-    </tr>
-    <tr class="config_item">
-        <td class="config_label">Details uncovered</td>
-        <td class="config_input"><input type="checkbox" name="details_uncovered" value="1" {{ 'checked ' if o.details_uncovered else ' ' }}  ></td>
-        <td colspan="2">
-    </tr>
-    <tr class="config_item">
-        <td class="config_label">Dark theme</td>
-        <td class="config_input"><input type="checkbox" name="dark_theme" value="1" {{ 'checked ' if o.dark_theme else ' ' }}  ></td>
-        <td colspan="2">
-    </tr>
-    <tr class="config_item">
-        <td class="config_label">Debug mode</td>
-        <td class="config_input"><input type="checkbox" name="debug" value="1" {{ 'checked ' if o.debug else ' ' }}  ></td>
-        <td colspan="2">
-    </tr>
+  <div class="d-body">
 
-<tr>
-    <td colspan="4">
-        <button type="submit" class="btn btn-default bg-success" id="save-config"><span class="mdi mdi-content-save" ></span> {{ o.translations.text_save }} </button>
-        <button type="button" class="btn btn-secondary" id="close-config"><span class="mdi close-box-outline" ></span> Close </button>
-    </td>
-</tr>
+    <div data-panel="general">
+      <div class="opt">
+        <div><div class="t">Dark theme by default</div><div class="d">You can also switch any time with the moon button.</div></div>
+        {{ sw('dark_theme', o.dark_theme) }}
+      </div>
+      <div class="opt">
+        <div><div class="t">Show details on cards</div><div class="d">Expand every schedule's times when the page opens.</div></div>
+        {{ sw('details_uncovered', o.details_uncovered) }}
+      </div>
+      <div class="opt">
+        <div><div class="t">Retries</div><div class="d">Attempts if a device is unavailable.</div></div>
+        <input class="input" type="number" min="0" max="20" inputmode="numeric" name="max_retry" value="{{ o.max_retry }}">
+      </div>
+      <div class="opt">
+        <div><div class="t">Debug logging</div><div class="d">Adds extra detail to the activity log.</div></div>
+        {{ sw('debug', o.debug) }}
+      </div>
+    </div>
 
+    <div data-panel="devices" hidden>
+      <p class="hint" style="margin-top:0">Choose which kinds of devices can be picked in a schedule.</p>
+      <div class="chk-grid">
+        {% for t in o.components %}
+        <label class="chk"><span>{{ t|replace('_',' ') }}</span>{{ sw('components.' ~ t, o.components[t]) }}</label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div data-panel="mqtt" hidden>
+      <div class="opt">
+        <div><div class="t">Enable MQTT</div><div class="d">Adds an on/off switch per schedule to Home Assistant. Needs an add-on restart.</div></div>
+        {{ sw('MQTT.enabled', o.MQTT.enabled) }}
+      </div>
+      <div class="fields-2" style="margin-top:12px">
+        {% for t in o.MQTT if t != 'enabled' %}
+        <div class="kv"><label class="hint" for="m-{{ t }}">{{ t|capitalize }}</label>
+          <input class="input" id="m-{{ t }}" type="{{ 'password' if t == 'password' else 'text' }}" name="MQTT.{{ t }}" value="{{ o.MQTT[t] }}" autocomplete="off"></div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div data-panel="labels" hidden>
+      <p class="hint" style="margin-top:0">Rename any word to your own language. Weekdays use the first two letters.</p>
+      <div class="fields-2">
+        {% for t in o.translations %}
+        <div class="kv"><label class="hint" for="t-{{ t }}">{{ t|replace('text_','')|capitalize }}</label>
+          <input class="input" id="t-{{ t }}" type="text" name="translations.{{ t }}" value="{{ o.translations[t] }}"></div>
+        {% endfor %}
+      </div>
+    </div>
+
+  </div>
+
+  <div class="d-foot">
+    <button type="submit" class="btn primary grow"><svg class="i"><use href="#i-check"/></svg> {{ o.translations.text_save }}</button>
+    <button type="button" class="btn" data-act="close-drawer">Cancel</button>
+  </div>
+</form>

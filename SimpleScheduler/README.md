@@ -34,7 +34,7 @@ That's it!
 
 ### Advanced Feature 
 If you need more advanced feature:
-- You can set multiple time in the same scheduler: just write them in the field separated by spaces.  
+- You can set multiple times in the same scheduler: use the **+ Add time** button in the editor (or, in older versions, write them separated by spaces).  
 - You can use the words **sunrise** and **sunset** and also add an offset (in minutes) to it if you need (e.g: **sunrise+30** or **sunset-60** )
 - You can set the percent brightness of a light. Write **16:30>B30** turn on the light at 30% 
 - You can set the absolute brightness of a light. Write **16:30>BA30** turn on the light at 30
@@ -63,7 +63,8 @@ You can toggle the visibility with the *eye* icon near the scheduler name.
 If you prefer to have all the schedule always visible, you can easily achive that by setting **details_uncovered: true** in the addon configuration
 
 ### Dark theme 
-If you prefer a dark theme, you can activate it in the addon configuration by setting **dark_theme: true**
+Use the moon/sun button in the header to switch between light and dark at any time (remembered per device).
+To choose the default theme, enable *Dark theme by default* in the Settings panel (**dark_theme: true**).
 
 ### Translation
 The default text language is English. They are very few words.
