@@ -23,7 +23,7 @@ RUN apt-get install -y \
 	python3-pip
 	
 # Install python modules	
-RUN pip3 install Flask requests paho-mqtt pytz psutil
+RUN pip3 install Flask requests "paho-mqtt<2" pytz psutil
 
 # Copy root filesystem
 COPY rootfs /
