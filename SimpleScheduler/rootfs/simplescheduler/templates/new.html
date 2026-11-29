@@ -1,4 +1,21 @@
-<div class="edit-section-label"><label>Select type:</label></div>
-<div id="add-d" class="img-add-new bg-primary" aria-id="D" ><span class="mdi mdi-calendar-week mdi-24px" ></span> Daily</div>
-<div id="add-w" class="img-add-new bg-primary" aria-id="W" ><span class="mdi mdi-calendar-range mdi-24px" ></span> Weekly</div>
-<div id="add-r" class="img-add-new bg-primary" aria-id="R" ><span class="mdi mdi-calendar-refresh mdi-24px" ></span> Recurring</div>
+<div class="d-head">
+  <h2>New schedule</h2>
+  <button type="button" class="icon-btn" data-act="close-drawer" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+</div>
+<div class="d-body">
+  <p class="muted" style="margin:0">What kind of schedule do you need?</p>
+  <div class="types">
+    <button type="button" class="type-card" data-act="pick-type" data-type="D">
+      <div class="type-ico"><svg class="i lg"><use href="#i-calendar"/></svg></div>
+      <div><strong>Daily</strong><span>Same times, on the days you choose. Best for most uses.</span></div>
+    </button>
+    <button type="button" class="type-card" data-act="pick-type" data-type="W">
+      <div class="type-ico"><svg class="i lg"><use href="#i-grid"/></svg></div>
+      <div><strong>Weekly</strong><span>Different times for each day of the week.</span></div>
+    </button>
+    <button type="button" class="type-card" data-act="pick-type" data-type="R">
+      <div class="type-ico"><svg class="i lg"><use href="#i-repeat"/></svg></div>
+      <div><strong>Repeating</strong><span>Repeat every few minutes between two times.</span></div>
+    </button>
+  </div>
+</div>

@@ -1,3 +1,14 @@
+**Version 3.0** (2026-11-29)
+- New interface: schedule cards, quick enable/pause switch, "next run" on every card and a "Next up" banner
+- Search and Active/Paused filter; drag to reorder (works on touch screens)
+- Simpler editor: time chips, sunrise/sunset with offset, brightness/temperature/position/fan level pickers (no more typing codes)
+- Searchable device picker, quick day selection (every day / weekdays / weekend), "Copy Monday to all days" for weekly schedules
+- Light/dark theme switch in the header (the "dark_theme" option is now the default theme)
+- Settings split into tabs; colour-coded activity log
+- No external CDN dependencies: the interface works offline
+- New `/toggle` route; more robust log and edit routes
+- Existing schedules and options are fully compatible
+
 **Version 2.11**
 - Fix "Allow non admin users to view panel" (#74)
  

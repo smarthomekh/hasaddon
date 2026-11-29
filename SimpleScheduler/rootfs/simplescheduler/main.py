@@ -1,4 +1,5 @@
 from flask import Flask, render_template, request, redirect, make_response
+from markupsafe import escape
 import paho.mqtt.client as mqtt
 import flask.cli
 import logging
@@ -30,15 +31,32 @@ app = Flask(__name__)
 @app.route("/")
 @app.route("/main")
 def webserver_home():
+    data = load_json_schedulers()
+    names = get_switch_friendly_names()
+    order = get_sort_list()
+    for s in data:
+        s['_on'] = is_enabled(s.get('enabled', 1))
+        ids = [e for e in (s.get('entity_id') or []) if e]
+        s['_search'] = ' '.join([str(s.get('name', ''))] + ids + [str(names.get(e, '')) for e in ids]).lower()
+    data.sort(key=lambda s: (order.get(s.get('id'), 10 ** 6), str(s.get('name', '')).lower()))
+
+    info = get_statusbar_info()
+    opt = get_options()
+    keys = ('id', 'name', 'enabled', 'on_tod', 'off_tod', 'on_dow', 'off_dow', 'weekly')
+    boot = {
+        'schedules': [{k: s.get(k) for k in keys} for s in data],
+        'sun': {'rise': info['sunrise'], 'set': info['sunset']},
+        'tr': {'ON': opt['translations'].get('text_ON', 'ON'), 'OFF': opt['translations'].get('text_OFF', 'OFF')},
+    }
     return render_template('index.html',
-                           data=load_json_schedulers(),
-                           o=get_options(),
+                           data=data,
+                           o=opt,
                            css=get_css(),
-                           switchlist=get_switch_html_select_options(),
-                           friendlynames=get_switch_friendly_names(),
-                           sort=get_sort_list(),
+                           js=get_js(),
+                           boot=boot,
+                           friendlynames=names,
                            weekday=weekday,
-                           statusbarinfo=get_statusbar_info()
+                           statusbarinfo=info
                            )
 
 
@@ -67,6 +85,8 @@ def webserver_edit():
     stype: str = args.get('type')
     file = simpleschedulerconf.json_folder + sid + '.json'
     if sid != "0":
+        if not os.path.exists(file):
+            return make_response("Schedule not found", 404)
         with open(file, "r") as read_file:
             param = json.load(read_file)
     else:
@@ -78,7 +98,7 @@ def webserver_edit():
                            p=param,
                            o=get_options(),
                            weekday=weekday,
-                           switchlist=get_switch_html_select_options(),
+                           entities=get_entity_choices(),
                            is_new=is_new
                            )
 
@@ -206,6 +226,21 @@ def webserver_update():
     return redirect("main")
 
 
+@app.route("/toggle", methods=['GET'])
+def webserver_toggle():
+    sid = request.args.get('id', '')
+    if not re.fullmatch(r'[\w-]+', sid):
+        return make_response("Bad id", 400)
+    file = simpleschedulerconf.json_folder + sid + '.json'
+    if not os.path.exists(file):
+        return make_response("Schedule not found", 404)
+    enabled = 1 if request.args.get('enabled') == '1' else 0
+    update_json_file(sid, 'enabled', enabled)
+    if options['MQTT']['enabled'] and mqttclient is not None:
+        mqtt_publish_state(mqttclient, sid, enabled, True)
+    return make_response("", 200)
+
+
 @app.route("/sort", methods=['GET'])
 def webserver_sort():
     data = request.args
@@ -215,11 +250,12 @@ def webserver_sort():
 
 @app.route("/log", methods=['GET'])
 def webserver_log():
-    response = ""
     logfilepath = os.path.join(simpleschedulerconf.json_folder, "simplescheduler.log")
-    with open(logfilepath, "r", encoding='utf-8') as logfile:
-        response += logfile.read()
-    return make_response(response, 200)
+    if not os.path.exists(logfilepath):
+        return make_response("", 200)
+    with open(logfilepath, "r", encoding='utf-8', errors='replace') as logfile:
+        lines = logfile.readlines()[-1000:]
+    return make_response("".join(lines), 200)
 
 
 @app.route("/dirty")
@@ -233,59 +269,70 @@ def webserver_dirty():
     return make_response(r, 200)
 
 
+def _icon(name, cls=''):
+    return '<svg class="i %s"><use href="#i-%s"/></svg>' % (cls, name)
+
+
+def _event_extra(code: str):
+    """Human readable (html) version of the optional ">B30" part of an event."""
+    if not code:
+        return ''
+    prefix, v = code[0], code[1:]
+    v = str(escape(v))
+    if prefix == 'F':
+        return _icon('wind') + v + '%'
+    if prefix == 'P':
+        return _icon('updown') + v + '%'
+    if prefix == 'B':
+        return _icon('bulb') + (v[1:] if v[:1] == 'A' else v + '%')
+    if prefix == 'T':
+        return _icon('therm') + (v[1:] + '&deg; (set)' if v[:1] == 'O' else v + '&deg;')
+    return ''
+
+
+def is_enabled(value):
+    return str(value).strip().lower() not in ('0', '', 'false', 'none')
+
+
 @app.context_processor
 def utility_processor():
-    def format_event(value: str, showvalue: bool):
-        if not value: return ''
-        result: str = ""
-        extra: str = ""
-        events = value.upper().replace(',', ' ').replace(';', ' ').split(' ')
-
-        for e in events:
+    def format_event(value, showvalue, mode='chip'):
+        """Render a list of events ("18:00 sunset-30 07:00>B30") as html chips."""
+        if not value:
+            return '<span class="dash">&ndash;</span>' if mode == 'cell' else ''
+        result = ''
+        for e in str(value).upper().replace(',', ' ').replace(';', ' ').split():
             p = e.split('>')  # separate time from extra commands
-            t: str = p[0]
-            extra = ""
-            if len(p) > 1 and showvalue:  # verify extra commands
-                prefix = p[1][0]
-                v: str = p[1][1:]
-                if prefix == 'F':
-                    extra = '<span class="event-type-f"><i class="mdi mdi-fan" aria-hidden="true"></i>' + v + '%</span>'
-                if prefix == 'P':
-                    extra = '<span class="event-type-p"><i class="mdi mdi-arrow-up-down" aria-hidden="true"></i>' + v + '%</span>'
-                if prefix == 'B':
-                    if v[0] == 'A':
-                        v = v[1:]
-                        extra = '<span class="event-type-b"><i class="mdi mdi-lightbulb" aria-hidden="true"></i>' + v + '</span>'
-                    else:
-                        extra = '<span class="event-type-b"><i class="mdi mdi-lightbulb" aria-hidden="true"></i>' + v + '%</span>'
-                if prefix == 'T':
-                    if v[0] == 'O':
-                        v = v[1:]
-                        extra = '<span class="event-type-to"><i class="mdi mdi-thermometer" aria-hidden="true"></i>' + v + '&deg;</span>'
-                    else:
-                        extra = '<span class="event-type-t"><i class="mdi mdi-power" aria-hidden="true"></i>' + v + '&deg;</span>'
-            result += '<span>' + t + extra + '</span >'
+            t = p[0]
+            extra = _event_extra(p[1]) if (len(p) > 1 and showvalue) else ''
+            sun = t.startswith('SUNRISE') or t.startswith('SUNSET')
+            if sun:
+                icon = _icon('sunrise' if t.startswith('SUNRISE') else 'sunset', 'sm')
+                off = t[7:] if t.startswith('SUNRISE') else t[6:]
+                label = ('Sunrise' if t.startswith('SUNRISE') else 'Sunset') + (' ' + off + 'm' if off else '')
+                if mode == 'cell':
+                    result += '<span class="t">%s%s</span>' % (icon, escape(off))
+                else:
+                    result += '<span class="chip sun">%s<b>%s</b>%s</span>' % (
+                        icon, escape(label), '<span class="x">%s</span>' % extra if extra else '')
+                if mode == 'cell' and extra:
+                    result += '<span class="x">%s</span>' % extra
+                continue
+            if mode == 'cell':
+                result += '<span class="t">%s</span>' % escape(t)
+                if extra:
+                    result += '<span class="x">%s</span>' % extra
+            else:
+                result += '<span class="chip"><b>%s</b>%s</span>' % (
+                    escape(t), '<span class="x">%s</span>' % extra if extra else '')
         return result
 
-    return dict(format_event=format_event)
+    def day_pills(value):
+        value = value or ''
+        return ''.join('<span class="dp%s">%s</span>' % (' on' if str(wd) in value else '', escape(weekday[wd]))
+                       for wd in range(1, 8))
 
-
-@app.context_processor
-def utility_processor():
-    def get_friendly_html_dow(value: str, is_on: bool):
-        result: str = "<div>"
-        if len(value) > 0:
-            onOffClass = "dowHiglightG" if is_on else "dowHiglightR"
-            for wd in range(1, 8):
-                d = weekday[wd]
-                dclass = ""
-                if str(wd) in value:
-                    dclass = onOffClass
-                result += '<div class="dowIcon ' + dclass + ' " >' + d + '</div>'
-            result += '</div>'
-        return result
-
-    return dict(get_friendly_html_dow=get_friendly_html_dow)
+    return dict(format_event=format_event, day_pills=day_pills)
 
 
 def on_connect(client, userdata, flags, rc):
@@ -451,20 +498,18 @@ def get_options():
     return opt
 
 
+def _read_template_asset(name):
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "templates", name)
+    with open(path, "r", encoding='utf-8') as f:
+        return f.read()
+
+
 def get_css():
-    global options
-    path_light = os.path.join(os.path.dirname(os.path.realpath(__file__)), "templates", "light.css")
-    path_dark = os.path.join(os.path.dirname(os.path.realpath(__file__)), "templates", "dark.css")
-    css = ""
-    # try:
-    with open(path_light, "r", encoding='utf-8') as css_file:
-        css += css_file.read()
-    if options['dark_theme']:
-        with open(path_dark, "r", encoding='utf-8') as css_file:
-            css += css_file.read()
-    # except:
-    #     printlog("ERROR: Something went wrong while loading CSS")
-    return css
+    return _read_template_asset("app.css")
+
+
+def get_js():
+    return _read_template_asset("app.js")
 
 
 def get_enabled_domains():
@@ -476,22 +521,10 @@ def get_enabled_domains():
     return enabled_domains
 
 
-def get_switch_html_select_options():
-    htmlstring: str = ''
-    switch_list = get_switch_list(get_enabled_domains())
-    comp = ""
-    for s in switch_list:
-        c = s['id'].split('.')
-        if comp != c[0]:
-            if comp != "":
-                htmlstring += '</optgroup>'
-            comp = c[0]
-            htmlstring += '<optgroup label="' + comp + '">'
-        name = s['id'] if s['friendly_name'] == "" else s['friendly_name'] + '(' + s['id'] + ')'
-        htmlstring += '<option value="' + s['id'] + '">' + name + '</option>'
-    htmlstring += '</optgroup>'
-    htmlstring = htmlstring.replace(chr(39), "&#39;")
-    return htmlstring
+def get_entity_choices():
+    """Entities the user can pick in the editor (domains enabled in settings)."""
+    return [{"id": x["id"], "name": x["friendly_name"] or x["id"], "domain": x["domain"]}
+            for x in get_switch_list(get_enabled_domains())]
 
 
 def get_json_template(t: str):
