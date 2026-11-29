@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <title>Simple Scheduler</title>
@@ -53,28 +53,28 @@
 <header class="bar">
   <div class="brand">
     <div class="logo">{{ ico('clock') }}</div>
-    <h1>Scheduler</h1>
+    <h1>{{ t('app_title') }}</h1>
   </div>
-  <button class="btn primary" data-act="new">{{ ico('plus') }} New schedule</button>
-  <button class="icon-btn" data-act="theme" title="Switch light / dark" aria-label="Switch light / dark theme">{{ ico('moon') }}</button>
-  <button class="icon-btn" data-act="log" title="Activity log" aria-label="Activity log">{{ ico('file') }}</button>
-  <button class="icon-btn" data-act="settings" title="Settings" aria-label="Settings">{{ ico('sliders') }}</button>
+  <button class="btn primary" data-act="new">{{ ico('plus') }} {{ t('new_schedule') }}</button>
+  <button class="icon-btn" data-act="theme" title="{{ t('theme_toggle') }}" aria-label="{{ t('theme_toggle') }}">{{ ico('moon') }}</button>
+  <button class="icon-btn" data-act="log" title="{{ t('activity_log') }}" aria-label="{{ t('activity_log') }}">{{ ico('file') }}</button>
+  <button class="icon-btn" data-act="settings" title="{{ t('settings') }}" aria-label="{{ t('settings') }}">{{ ico('sliders') }}</button>
 </header>
 
 <main class="wrap">
 
-  <div class="status" aria-label="System status">
+  <div class="status" aria-label="{{ t('status_aria') }}">
     <span class="pill">{{ ico('sunrise','sm') }} <b>{{ statusbarinfo.sunrise }}</b></span>
     <span class="pill">{{ ico('sunset','sm') }} <b>{{ statusbarinfo.sunset }}</b></span>
     <span class="pill">{{ ico('clock','sm') }} {{ statusbarinfo.timezone }}</span>
-    <span class="pill"><i class="dot {{ 'ok' if statusbarinfo.scheduler.startswith('Running') else 'bad' }}"></i> Engine <b>{{ 'running' if statusbarinfo.scheduler.startswith('Running') else 'stopped' }}</b></span>
-    <span class="pill"><i class="dot {{ 'ok' if statusbarinfo.mqtt == 'Connected' else ('bad' if statusbarinfo.mqtt == 'Disconnected' else '') }}"></i> MQTT <b>{{ statusbarinfo.mqtt|lower }}</b></span>
+    <span class="pill"><i class="dot {{ 'ok' if statusbarinfo.scheduler.startswith('Running') else 'bad' }}"></i> {{ t('engine') }} <b>{{ t('running') if statusbarinfo.scheduler.startswith('Running') else t('stopped') }}</b></span>
+    <span class="pill"><i class="dot {{ 'ok' if statusbarinfo.mqtt == 'Connected' else ('bad' if statusbarinfo.mqtt == 'Disconnected' else '') }}"></i> MQTT <b>{{ t('mqtt_' ~ statusbarinfo.mqtt) }}</b></span>
   </div>
 
   <section class="hero" id="hero" hidden>
     <div class="ico">{{ ico('zap','lg') }}</div>
     <div>
-      <small>Next up</small>
+      <small>{{ t('next_up') }}</small>
       <strong id="hero-name"></strong>
       <span class="hw" id="hero-when"></span>
     </div>
@@ -84,12 +84,12 @@
   <div class="toolbar">
     <div class="search">
       {{ ico('search') }}
-      <input class="input" id="q" type="search" placeholder="Search schedules or devices…" autocomplete="off">
+      <input class="input" id="q" type="search" placeholder="{{ t('search_ph') }}" autocomplete="off">
     </div>
-    <div class="seg" id="filter" role="group" aria-label="Filter">
-      <button type="button" data-f="all" aria-pressed="true">All</button>
-      <button type="button" data-f="on" aria-pressed="false">Active</button>
-      <button type="button" data-f="off" aria-pressed="false">Paused</button>
+    <div class="seg" id="filter" role="group" aria-label="{{ t('filter_aria') }}">
+      <button type="button" data-f="all" aria-pressed="true">{{ t('f_all') }}</button>
+      <button type="button" data-f="on" aria-pressed="false">{{ t('f_active') }}</button>
+      <button type="button" data-f="off" aria-pressed="false">{{ t('f_paused') }}</button>
     </div>
   </div>
   {% endif %}
@@ -101,25 +101,25 @@
              data-id="{{ s.id }}" data-on="{{ 1 if s._on else 0 }}"
              data-search="{{ s._search }}">
       <div class="card-head">
-        <button class="grip" type="button" aria-label="Drag to reorder" title="Drag to reorder">{{ ico('grip') }}</button>
+        <button class="grip" type="button" aria-label="{{ t('drag') }}" title="{{ t('drag') }}">{{ ico('grip') }}</button>
         <div class="type-ico">{{ ico('grid' if s.weekly else ('repeat' if s.recurring else 'calendar')) }}</div>
-        <div class="title" data-act="edit" data-id="{{ s.id }}" title="Click to edit">
+        <div class="title" data-act="edit" data-id="{{ s.id }}" title="{{ t('click_edit') }}">
           <h3 class="name">{{ s.name }}</h3>
           <div class="ents">
             {% for e in eid_list %}<span class="ent" title="{{ e }}">{{ friendlynames[e] or e }}</span>{% endfor %}
           </div>
         </div>
         <div class="head-actions">
-          <label class="sw" title="Enable / pause this schedule">
-            <input type="checkbox" data-act="toggle" data-id="{{ s.id }}" {{ 'checked' if s._on else '' }} aria-label="Enabled">
+          <label class="sw" title="{{ t('enable_pause') }}">
+            <input type="checkbox" data-act="toggle" data-id="{{ s.id }}" {{ 'checked' if s._on else '' }} aria-label="{{ t('enabled_aria') }}">
             <span class="track"></span>
           </label>
           <div class="menu-wrap">
-            <button class="icon-btn" type="button" data-act="menu" aria-label="More actions" aria-haspopup="true">{{ ico('dots') }}</button>
+            <button class="icon-btn" type="button" data-act="menu" aria-label="{{ t('more_actions') }}" aria-haspopup="true">{{ ico('dots') }}</button>
             <div class="menu" hidden>
-              <button type="button" data-act="edit" data-id="{{ s.id }}">{{ ico('edit','sm') }} Edit</button>
-              <button type="button" data-act="clone" data-id="{{ s.id }}">{{ ico('copy','sm') }} Duplicate</button>
-              <button type="button" class="danger" data-act="delete" data-id="{{ s.id }}" data-name="{{ s.name }}">{{ ico('trash','sm') }} Delete</button>
+              <button type="button" data-act="edit" data-id="{{ s.id }}">{{ ico('edit','sm') }} {{ t('edit') }}</button>
+              <button type="button" data-act="clone" data-id="{{ s.id }}">{{ ico('copy','sm') }} {{ t('duplicate') }}</button>
+              <button type="button" class="danger" data-act="delete" data-id="{{ s.id }}" data-name="{{ s.name }}">{{ ico('trash','sm') }} {{ t('delete') }}</button>
             </div>
           </div>
         </div>
@@ -142,7 +142,7 @@
           <div class="times">
           {% if s.recurring %}
             <span class="chip"><b>{{ s.recurring.on_start }}</b> → <b>{{ s.recurring.on_end }}</b></span>
-            <span class="chip ghost">{{ ico('repeat','sm') }} every {{ s.recurring.on_interval }} min</span>
+            <span class="chip ghost">{{ ico('repeat','sm') }} {{ tf('every_min', n=s.recurring.on_interval) }}</span>
           {% else %}{{ format_event(s.on_tod, True)|safe }}{% endif %}
           </div>
           <div class="days">{{ day_pills(s.on_dow)|safe }}</div>
@@ -154,46 +154,46 @@
           <div class="times">
           {% if s.recurring %}
             <span class="chip"><b>{{ s.recurring.off_start }}</b> → <b>{{ s.recurring.off_end }}</b></span>
-            <span class="chip ghost">{{ ico('repeat','sm') }} every {{ s.recurring.off_interval }} min</span>
+            <span class="chip ghost">{{ ico('repeat','sm') }} {{ tf('every_min', n=s.recurring.off_interval) }}</span>
           {% else %}{{ format_event(s.off_tod, False)|safe }}{% endif %}
           </div>
           <div class="days">{{ day_pills(s.off_dow)|safe }}</div>
         </div>
         {% endif %}
-        {% if not s.on_tod and not s.off_tod %}<div class="none">No times set yet — tap to edit.</div>{% endif %}
+        {% if not s.on_tod and not s.off_tod %}<div class="none">{{ t('no_times') }}</div>{% endif %}
       {% endif %}
       </div>
 
       <div class="card-foot">
         <span class="next" data-next="{{ s.id }}"></span>
-        <button type="button" class="toggle-details" data-act="details">Details {{ ico('chev','sm') }}</button>
+        <button type="button" class="toggle-details" data-act="details">{{ t('details') }} {{ ico('chev','sm') }}</button>
       </div>
     </article>
   {% endfor %}
   </div>
 
   <div class="empty" id="empty-search" hidden>
-    <h2>No matches</h2>
-    <p>Try a different search or filter.</p>
+    <h2>{{ t('no_matches') }}</h2>
+    <p>{{ t('try_other') }}</p>
   </div>
 
   {% if not data %}
   <div class="empty">
     <div class="logo">{{ ico('clock','lg') }}</div>
-    <h2>No schedules yet</h2>
-    <p>Turn lights, switches, covers and more on or off automatically.</p>
-    <button class="btn primary" data-act="new">{{ ico('plus') }} Create your first schedule</button>
+    <h2>{{ t('no_schedules') }}</h2>
+    <p>{{ t('no_sched_desc') }}</p>
+    <button class="btn primary" data-act="new">{{ ico('plus') }} {{ t('create_first') }}</button>
   </div>
   {% endif %}
 
   <p class="credit"><a href="http://www.smarthomecambodia.com" target="_blank" rel="noopener">www.smarthomecambodia.com</a></p>
 </main>
 
-<button class="fab" data-act="new" aria-label="New schedule">{{ ico('plus','lg') }}</button>
+<button class="fab" data-act="new" aria-label="{{ t('new_schedule') }}">{{ ico('plus','lg') }}</button>
 
 <div id="drawer" aria-hidden="true">
   <div class="scrim" data-act="close-drawer"></div>
-  <aside class="sheet" role="dialog" aria-modal="true" aria-label="Editor">
+  <aside class="sheet" role="dialog" aria-modal="true" aria-label="{{ t('edit') }}">
     <div id="drawer-content"></div>
   </aside>
 </div>
@@ -201,21 +201,21 @@
 <dialog id="logdlg">
   <div class="in">
     <div class="d-head">
-      <h2>Activity log</h2>
-      <button class="icon-btn" data-act="log-refresh" aria-label="Refresh">{{ ico('refresh') }}</button>
-      <button class="icon-btn" data-act="log-close" aria-label="Close">{{ ico('x') }}</button>
+      <h2>{{ t('activity_log') }}</h2>
+      <button class="icon-btn" data-act="log-refresh" aria-label="{{ t('refresh') }}">{{ ico('refresh') }}</button>
+      <button class="icon-btn" data-act="log-close" aria-label="{{ t('close') }}">{{ ico('x') }}</button>
     </div>
-    <pre id="logcontent">Loading…</pre>
+    <pre id="logcontent">{{ t('loading') }}</pre>
   </div>
 </dialog>
 
 <dialog id="confirm">
   <div class="in">
-    <h3 id="confirm-title">Delete schedule?</h3>
+    <h3 id="confirm-title">{{ t('del_title') }}</h3>
     <p id="confirm-text"></p>
     <div class="acts">
-      <button class="btn" data-act="confirm-no">Cancel</button>
-      <button class="btn danger solid" data-act="confirm-yes">Delete</button>
+      <button class="btn" data-act="confirm-no">{{ t('cancel') }}</button>
+      <button class="btn danger solid" data-act="confirm-yes">{{ t('delete') }}</button>
     </div>
   </div>
 </dialog>

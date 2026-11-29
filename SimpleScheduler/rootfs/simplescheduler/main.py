@@ -14,12 +14,14 @@ import re
 import psutil
 
 import simpleschedulerconf
+import i18n
 
 lwt_topic = "homeassistant/switch/simplescheduler/availability"
 sun_data = ""
 schedulers_list = []
 options = []
 weekday = []
+weekday_full = []
 has_changed: bool = False
 mqttclient = None
 ha_timezone = "utc"
@@ -47,6 +49,9 @@ def webserver_home():
         'schedules': [{k: s.get(k) for k in keys} for s in data],
         'sun': {'rise': info['sunrise'], 'set': info['sunset']},
         'tr': {'ON': opt['translations'].get('text_ON', 'ON'), 'OFF': opt['translations'].get('text_OFF', 'OFF')},
+        'lang': opt['language'],
+        'i18n': i18n.strings(opt['language']),
+        'dow': weekday[:7],
     }
     return render_template('index.html',
                            data=data,
@@ -97,7 +102,7 @@ def webserver_edit():
     return render_template('edit.html',
                            p=param,
                            o=get_options(),
-                           weekday=weekday,
+                           weekday=weekday_full,
                            entities=get_entity_choices(),
                            is_new=is_new
                            )
@@ -132,7 +137,7 @@ def webserver_saveconfig():
         else:
             jsondata[item] = value
 
-    jsondata["translations"] = translations
+    jsondata["translations"] = i18n.reset_stock_translations(translations)
     jsondata["components"] = components
     jsondata["MQTT"] = mqttconf
 
@@ -273,7 +278,7 @@ def _icon(name, cls=''):
     return '<svg class="i %s"><use href="#i-%s"/></svg>' % (cls, name)
 
 
-def _event_extra(code: str):
+def _event_extra(code: str, set_suffix='(set)'):
     """Human readable (html) version of the optional ">B30" part of an event."""
     if not code:
         return ''
@@ -286,7 +291,7 @@ def _event_extra(code: str):
     if prefix == 'B':
         return _icon('bulb') + (v[1:] if v[:1] == 'A' else v + '%')
     if prefix == 'T':
-        return _icon('therm') + (v[1:] + '&deg; (set)' if v[:1] == 'O' else v + '&deg;')
+        return _icon('therm') + (v[1:] + '&deg; ' + str(escape(set_suffix)) if v[:1] == 'O' else v + '&deg;')
     return ''
 
 
@@ -296,6 +301,9 @@ def is_enabled(value):
 
 @app.context_processor
 def utility_processor():
+    lang = get_options()['language']
+    texts = i18n.strings(lang)
+
     def format_event(value, showvalue, mode='chip'):
         """Render a list of events ("18:00 sunset-30 07:00>B30") as html chips."""
         if not value:
@@ -304,12 +312,13 @@ def utility_processor():
         for e in str(value).upper().replace(',', ' ').replace(';', ' ').split():
             p = e.split('>')  # separate time from extra commands
             t = p[0]
-            extra = _event_extra(p[1]) if (len(p) > 1 and showvalue) else ''
+            extra = _event_extra(p[1], texts['set_suffix']) if (len(p) > 1 and showvalue) else ''
             sun = t.startswith('SUNRISE') or t.startswith('SUNSET')
             if sun:
                 icon = _icon('sunrise' if t.startswith('SUNRISE') else 'sunset', 'sm')
                 off = t[7:] if t.startswith('SUNRISE') else t[6:]
-                label = ('Sunrise' if t.startswith('SUNRISE') else 'Sunset') + (' ' + off + 'm' if off else '')
+                label = texts['m_sunrise' if t.startswith('SUNRISE') else 'm_sunset'] + \
+                    (' ' + off.replace('-', '\u2212') + ' ' + texts['minutes'] if off else '')
                 if mode == 'cell':
                     result += '<span class="t">%s%s</span>' % (icon, escape(off))
                 else:
@@ -332,7 +341,17 @@ def utility_processor():
         return ''.join('<span class="dp%s">%s</span>' % (' on' if str(wd) in value else '', escape(weekday[wd]))
                        for wd in range(1, 8))
 
-    return dict(format_event=format_event, day_pills=day_pills)
+    def t(key, default=None):
+        return texts.get(key, default if default is not None else key)
+
+    def tf(key, **kw):
+        return texts.get(key, key).format(**kw)
+
+    def comp_name(name):
+        return i18n.components(lang).get(name, name.replace('_', ' '))
+
+    return dict(format_event=format_event, day_pills=day_pills, t=t, tf=tf, lang=lang,
+                tdef=i18n.TR_DEFAULTS[lang], languages=i18n.LANGUAGES, comp_name=comp_name)
 
 
 def on_connect(client, userdata, flags, rc):
@@ -495,6 +514,8 @@ def get_options():
         path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "options.dat")
     with open(path, "r", encoding='utf-8') as read_file:
         opt = json.load(read_file)
+    opt['language'] = i18n.normalize_lang(opt.get('language', i18n.DEFAULT_LANGUAGE))
+    opt['translations'] = i18n.effective_translations(opt.get('translations'), opt['language'])
     return opt
 
 
@@ -792,21 +813,12 @@ def printlog(message):
 def init():
     global options
     global weekday
+    global weekday_full
     global schedulers_list
     global ha_timezone
 
     options = get_options()
-    weekday = \
-        [
-            options['translations']['text_sunday'][:2],
-            options['translations']['text_monday'][:2],
-            options['translations']['text_tuesday'][:2],
-            options['translations']['text_wednesday'][:2],
-            options['translations']['text_thursday'][:2],
-            options['translations']['text_friday'][:2],
-            options['translations']['text_saturday'][:2],
-            options['translations']['text_sunday'][:2]
-        ]
+    weekday, weekday_full = i18n.day_names(options['language'], options['translations'])
 
     if options['debug']:
         printlog("   QUESTION: What do you get if you multiply six by nine?")

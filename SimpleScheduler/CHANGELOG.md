@@ -1,3 +1,10 @@
+**Version 3.1** (2026-11-29)
+- Full Khmer (ខ្មែរ) translation of the whole interface; Khmer is the default language
+- New *Language* option in Settings (Khmer / English)
+- Weekdays are written in full (ថ្ងៃច័ន្ទ, ថ្ងៃអង្គារ …) in the editor; cards use the short day word
+- Labels in Settings > Labels still override any word (they now start from the chosen language)
+- Pins `paho-mqtt<2` and uses archive.debian.org for the Debian 11 base image
+
 **Version 3.0** (2026-11-29)
 - New interface: schedule cards, quick enable/pause switch, "next run" on every card and a "Next up" banner
 - Search and Active/Paused filter; drag to reorder (works on touch screens)

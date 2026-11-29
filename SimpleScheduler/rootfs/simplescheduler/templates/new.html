@@ -1,21 +1,21 @@
 <div class="d-head">
-  <h2>New schedule</h2>
-  <button type="button" class="icon-btn" data-act="close-drawer" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  <h2>{{ t('new_schedule') }}</h2>
+  <button type="button" class="icon-btn" data-act="close-drawer" aria-label="{{ t('close') }}"><svg class="i"><use href="#i-x"/></svg></button>
 </div>
 <div class="d-body">
-  <p class="muted" style="margin:0">What kind of schedule do you need?</p>
+  <p class="muted" style="margin:0">{{ t('pick_type') }}</p>
   <div class="types">
     <button type="button" class="type-card" data-act="pick-type" data-type="D">
       <div class="type-ico"><svg class="i lg"><use href="#i-calendar"/></svg></div>
-      <div><strong>Daily</strong><span>Same times, on the days you choose. Best for most uses.</span></div>
+      <div><strong>{{ t('type_daily') }}</strong><span>{{ t('type_daily_d') }}</span></div>
     </button>
     <button type="button" class="type-card" data-act="pick-type" data-type="W">
       <div class="type-ico"><svg class="i lg"><use href="#i-grid"/></svg></div>
-      <div><strong>Weekly</strong><span>Different times for each day of the week.</span></div>
+      <div><strong>{{ t('type_weekly') }}</strong><span>{{ t('type_weekly_d') }}</span></div>
     </button>
     <button type="button" class="type-card" data-act="pick-type" data-type="R">
       <div class="type-ico"><svg class="i lg"><use href="#i-repeat"/></svg></div>
-      <div><strong>Repeating</strong><span>Repeat every few minutes between two times.</span></div>
+      <div><strong>{{ t('type_repeating') }}</strong><span>{{ t('type_repeating_d') }}</span></div>
     </button>
   </div>
 </div>

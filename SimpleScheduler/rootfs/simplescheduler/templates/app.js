@@ -8,6 +8,9 @@
   var boot = JSON.parse($('#boot').textContent);
   var SUN = boot.sun || {};
   var TR = boot.tr || {};
+  var L = boot.i18n || {};
+  function t(k) { return L[k] !== undefined ? L[k] : k; }
+  function tf(k, v) { return t(k).replace(/\{(\w+)\}/g, function (m, n) { return v[n] !== undefined ? v[n] : m; }); }
 
   function icon(n, c) { return '<svg class="i ' + (c || '') + '"><use href="#i-' + n + '"/></svg>'; }
   function esc(s) {
@@ -44,7 +47,7 @@
 
   function drawerOpen() { return drawer.classList.contains('open'); }
   function openDrawer(url, after) {
-    dc.innerHTML = '<div class="loading">Loading…</div>';
+    dc.innerHTML = '<div class="loading">' + esc(t('loading')) + '</div>';
     drawer.classList.add('open');
     drawer.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
@@ -52,7 +55,7 @@
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
       .then(function (html) { dc.innerHTML = html; if (after) after(dc); })
       .catch(function () {
-        dc.innerHTML = '<div class="d-head"><h2>Something went wrong</h2><button class="icon-btn" data-act="close-drawer">' + icon('x') + '</button></div><div class="loading">Could not load this panel. Please try again.</div>';
+        dc.innerHTML = '<div class="d-head"><h2>' + esc(t('wrong')) + '</h2><button class="icon-btn" data-act="close-drawer">' + icon('x') + '</button></div><div class="loading">' + esc(t('panel_fail')) + '</div>';
       });
   }
   function closeDrawer() {
@@ -66,20 +69,20 @@
   var pendingDelete = null;
   function askDelete(id, name) {
     pendingDelete = id;
-    $('#confirm-text').textContent = '“' + (name || 'This schedule') + '” will be permanently removed.';
+    $('#confirm-text').textContent = tf('del_text', { name: name || t('this_schedule') });
     var d = $('#confirm');
     if (d.showModal) d.showModal();
-    else if (window.confirm('Delete this schedule?')) location.href = 'delete?id=' + encodeURIComponent(id);
+    else if (window.confirm(t('del_title'))) location.href = 'delete?id=' + encodeURIComponent(id);
   }
 
   /* ---------- tokens: "18:30", "sunset-30", "16:30>B30" ---------- */
   var LEVELS = [
-    { c: 'B', t: 'Brightness %', d: 'light', max: 100 },
-    { c: 'BA', t: 'Brightness (0–255)', d: 'light', max: 255 },
-    { c: 'T', t: 'Turn on at temperature °', d: 'climate', max: 40, step: '0.5' },
-    { c: 'TO', t: 'Set temperature only °', d: 'climate', max: 40, step: '0.5' },
-    { c: 'P', t: 'Cover position %', d: 'cover', max: 100 },
-    { c: 'F', t: 'Fan speed %', d: 'fan', max: 100 }
+    { c: 'B', d: 'light', max: 100 },
+    { c: 'BA', d: 'light', max: 255 },
+    { c: 'T', d: 'climate', max: 40, step: '0.5' },
+    { c: 'TO', d: 'climate', max: 40, step: '0.5' },
+    { c: 'P', d: 'cover', max: 100 },
+    { c: 'F', d: 'fan', max: 100 }
   ];
   var TOKRE = /^(?:(\d{1,2}):(\d{2})|(sunrise|sunset)([+-]\d+)?)(?:>(BA|TO|B|T|P|F)(\d+(?:\.\d+)?))?$/i;
 
@@ -112,7 +115,7 @@
       case 'B': return icon('bulb') + v + '%';
       case 'BA': return icon('bulb') + v;
       case 'T': return icon('therm') + v + '°';
-      case 'TO': return icon('therm') + v + '° (set)';
+      case 'TO': return icon('therm') + v + '° ' + t('set_suffix');
       case 'P': return icon('updown') + v + '%';
       case 'F': return icon('wind') + v + '%';
     }
@@ -120,8 +123,8 @@
   }
   function tokLabel(o) {
     if (o.mode === 'time') return pad(o.h) + ':' + pad(o.m);
-    var n = o.mode === 'sunrise' ? 'Sunrise' : 'Sunset';
-    return n + (o.off ? ' ' + (o.off > 0 ? '+' : '−') + Math.abs(o.off) + 'm' : '');
+    var n = o.mode === 'sunrise' ? t('m_sunrise') : t('m_sunset');
+    return n + (o.off ? ' ' + (o.off > 0 ? '+' : '−') + Math.abs(o.off) + ' ' + t('minutes') : '');
   }
   function sortKey(t) {
     var m = tokMinutes(t);
@@ -153,10 +156,10 @@
     var d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     var d1 = new Date(at.getFullYear(), at.getMonth(), at.getDate());
     var diff = Math.round((d1 - d0) / 864e5);
-    var day = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : at.toLocaleDateString(undefined, { weekday: 'short' });
+    var day = diff === 0 ? t('today') : diff === 1 ? t('tomorrow') : ((boot.dow || [])[at.getDay()] || '');
     var mins = Math.round((at - now) / 60000), rel = '';
-    if (mins < 60) rel = 'in ' + Math.max(mins, 1) + ' min';
-    else if (mins < 1440) rel = 'in ' + Math.floor(mins / 60) + 'h' + (mins % 60 ? ' ' + (mins % 60) + 'm' : '');
+    if (mins < 60) rel = tf('in_min', { n: Math.max(mins, 1) });
+    else if (mins < 1440) rel = mins % 60 ? tf('in_hm', { h: Math.floor(mins / 60), m: mins % 60 }) : tf('in_h', { h: Math.floor(mins / 60) });
     return { text: day + ' ' + pad(at.getHours()) + ':' + pad(at.getMinutes()), rel: rel };
   }
   function refreshNext() {
@@ -166,8 +169,8 @@
       var on = !(s.enabled === 0 || s.enabled === '0' || s.enabled === false || s.enabled === '');
       var n = on ? nextFor(s, now) : null;
       if (el) {
-        if (!on) el.innerHTML = 'Paused';
-        else if (!n) el.innerHTML = 'No upcoming events';
+        if (!on) el.innerHTML = esc(t('paused'));
+        else if (!n) el.innerHTML = esc(t('no_upcoming'));
         else {
           var w = whenText(n.at, now);
           el.innerHTML = '<span class="k ' + n.kind + '">' + esc(TR[n.kind === 'on' ? 'ON' : 'OFF'] || n.kind.toUpperCase()) + '</span> <b>' + w.text + '</b>' + (w.rel ? ' · ' + w.rel : '');
@@ -231,7 +234,7 @@
       g.removeEventListener('pointercancel', up);
       card.classList.remove('dragging');
       var qs = $$('.card', grid).map(function (c, i) { return 'list[' + i + ']=' + encodeURIComponent(c.dataset.id); }).join('&');
-      fetch('sort?' + qs).then(function () { toast('Order saved'); }).catch(function () { toast('Could not save order', true); });
+      fetch('sort?' + qs).then(function () { toast(t('t_order_saved')); }).catch(function () { toast(t('t_order_fail'), true); });
     }
     g.addEventListener('pointermove', move);
     g.addEventListener('pointerup', up);
@@ -258,11 +261,11 @@
         closeMenus(); m.hidden = !was;
         break;
       case 'details': t.closest('.card').classList.toggle('collapsed'); break;
-      case 'clone': flash('Schedule duplicated'); location.href = 'clone?id=' + encodeURIComponent(id); break;
+      case 'clone': flash(t('t_duplicated')); location.href = 'clone?id=' + encodeURIComponent(id); break;
       case 'delete': closeMenus(); askDelete(id, t.dataset.name); break;
       case 'confirm-no': $('#confirm').close(); break;
       case 'confirm-yes':
-        if (pendingDelete) { flash('Schedule deleted'); location.href = 'delete?id=' + encodeURIComponent(pendingDelete); }
+        if (pendingDelete) { flash(t('t_deleted')); location.href = 'delete?id=' + encodeURIComponent(pendingDelete); }
         break;
       case 'theme':
         var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -286,11 +289,11 @@
     boot.schedules.forEach(function (s) { if (s.id === id) s.enabled = on ? 1 : 0; });
     refreshNext(); applyFilter();
     fetch('toggle?id=' + encodeURIComponent(id) + '&enabled=' + (on ? 1 : 0))
-      .then(function (r) { if (!r.ok) throw new Error(); toast(on ? 'Schedule enabled' : 'Schedule paused'); })
+      .then(function (r) { if (!r.ok) throw new Error(); toast(on ? t('t_enabled') : t('t_paused')); })
       .catch(function () {
         t.checked = !on; card.dataset.on = on ? '0' : '1'; card.classList.toggle('paused', on);
         boot.schedules.forEach(function (s) { if (s.id === id) s.enabled = on ? 0 : 1; });
-        refreshNext(); applyFilter(); toast('Could not update the schedule', true);
+        refreshNext(); applyFilter(); toast(t('t_update_fail'), true);
       });
   });
 
@@ -306,9 +309,9 @@
       pre.innerHTML = lines.length ? lines.map(function (l) {
         var c = /ERROR/.test(l) ? 'l-err' : /SCHED:/.test(l) ? 'l-sch' : /STATUS:/.test(l) ? 'l-sta' : /MQTT/.test(l) ? 'l-mq' : '';
         return '<span class="' + c + '">' + esc(l) + '</span>';
-      }).join('\n') : 'The log is empty.';
+      }).join('\n') : t('log_empty');
       pre.scrollTop = pre.scrollHeight;
-    }).catch(function () { pre.textContent = 'Could not load the log.'; });
+    }).catch(function () { pre.textContent = t('log_fail'); });
   }
 
   /* ---------- live refresh when something changes elsewhere (e.g. MQTT) ---------- */
@@ -333,7 +336,7 @@
       if (a && a._set) a._set(on);
       if (b && b._set) b._set(off);
     }
-    toast('Copied to all days');
+    toast(t('t_copied'));
   }
 
   /* ---------- edit form ---------- */
@@ -354,7 +357,7 @@
       chips.innerHTML = sel.map(function (id, i) {
         return '<span class="ent-chip" data-domain="' + esc(id.split('.')[0]) + '"><span title="' + esc(id) + '">' + esc(nameOf(id)) + '</span>' +
           '<input type="hidden" name="entity_id[]" value="' + esc(id) + '">' +
-          '<button type="button" data-rm="' + i + '" aria-label="Remove">' + icon('x', 'sm') + '</button></span>';
+          '<button type="button" data-rm="' + i + '" aria-label="' + esc(t('remove')) + '">' + icon('x', 'sm') + '</button></span>';
       }).join('');
     }
     function renderMenu() {
@@ -368,8 +371,8 @@
         n++;
       });
       if (/^[a-z_]+\.[a-z0-9_]+$/.test(term) && !byId[term] && sel.indexOf(term) < 0)
-        out += '<div class="grp">Manual</div><button type="button" data-add="' + esc(term) + '">Add “' + esc(term) + '”</button>';
-      if (!out) out = '<div class="none">' + (ents.length ? 'No matching devices.' : 'Could not load devices from Home Assistant. Type an entity id such as light.kitchen and press Enter.') + '</div>';
+        out += '<div class="grp">' + esc(t('manual')) + '</div><button type="button" data-add="' + esc(term) + '">' + esc(tf('add_x', { x: term })) + '</button>';
+      if (!out) out = '<div class="none">' + (ents.length ? t('no_match_dev') : t('dev_load_fail')) + '</div>';
       menu.innerHTML = out; menu.hidden = false; active = -1;
     }
     function addEnt(id) {
@@ -418,7 +421,7 @@
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       var nameEl = $('#f-name', root);
-      if (!sel.length) { toast('Choose at least one device', true); q.focus(); return; }
+      if (!sel.length) { toast(t('v_device'), true); q.focus(); return; }
 
       if (kind === 'recurring') {
         for (var i = 0; i < 2; i++) {
@@ -428,14 +431,14 @@
       }
       var any = $$('.tok input[type=hidden]', root).some(function (h) { return h.value.trim(); }) ||
         (kind === 'recurring' && ($('#on_tod', root).value || $('#off_tod', root).value));
-      if (!any) { toast('Add at least one time', true); return; }
+      if (!any) { toast(t('v_one_time'), true); return; }
 
       if (!nameEl.value.trim()) nameEl.value = nameOf(sel[0]);
       var btn = $('#save-button', root);
       btn.disabled = true;
       fetch('update', { method: 'POST', body: new FormData(form), credentials: 'same-origin' })
-        .then(function (r) { if (!r.ok) throw new Error(r.status); flash('Saved'); location.reload(); })
-        .catch(function () { btn.disabled = false; toast('Could not save. Please try again.', true); });
+        .then(function (r) { if (!r.ok) throw new Error(r.status); flash(t('t_saved')); location.reload(); })
+        .catch(function () { btn.disabled = false; toast(t('t_save_fail'), true); });
     });
   }
 
@@ -450,14 +453,14 @@
   function genPreview(a, root) {
     var st = $('#' + a + '_start', root).value, en = $('#' + a + '_end', root).value, iv = $('#' + a + '_interval', root).value;
     var out = $('#' + a + '_preview', root), tod = $('#' + a + '_tod', root);
-    if (!st && !en && !iv) { out.innerHTML = '<span class="hint">Leave empty to skip.</span>'; tod.value = ''; return {}; }
-    if (!st || !en || !iv) { out.innerHTML = ''; tod.value = ''; return { error: 'fill in From, Until and Every' }; }
+    if (!st && !en && !iv) { out.innerHTML = '<span class="hint">' + esc(t('leave_skip')) + '</span>'; tod.value = ''; return {}; }
+    if (!st || !en || !iv) { out.innerHTML = ''; tod.value = ''; return { error: t('v_fill') }; }
     var list = genTimes(st, en, parseInt(iv, 10));
-    if (!list) { out.innerHTML = '<span class="chip bad">“Until” must be later than “From”</span>'; tod.value = ''; return { error: 'check the times' }; }
+    if (!list) { out.innerHTML = '<span class="chip bad">' + esc(t('v_until')) + '</span>'; tod.value = ''; return { error: t('v_check') }; }
     tod.value = list.join(' ');
     out.innerHTML = list.slice(0, 40).map(function (t) { return '<span class="chip"><b>' + t + '</b></span>'; }).join('') +
-      (list.length > 40 ? '<span class="chip ghost">+' + (list.length - 40) + ' more</span>' : '') +
-      '<span class="hint" style="flex:1 1 100%">' + list.length + ' times per day</span>';
+      (list.length > 40 ? '<span class="chip ghost">' + esc(tf('more_n', { n: list.length - 40 })) + '</span>' : '') +
+      '<span class="hint" style="flex:1 1 100%">' + esc(tf('times_per_day', { n: list.length })) + '</span>';
     return {};
   }
 
@@ -472,14 +475,14 @@
       render();
     }
     function render() {
-      list.innerHTML = toks.map(function (t, i) {
-        var o = parseTok(t);
-        if (!o) return '<span class="chip bad" data-i="' + i + '"><b>' + esc(t) + '</b><button type="button" data-rm="' + i + '" aria-label="Remove">' + icon('x', 'sm') + '</button></span>';
+      list.innerHTML = toks.map(function (tk, i) {
+        var o = parseTok(tk);
+        if (!o) return '<span class="chip bad" data-i="' + i + '"><b>' + esc(tk) + '</b><button type="button" data-rm="' + i + '" aria-label="' + esc(t('remove')) + '">' + icon('x', 'sm') + '</button></span>';
         var lv = levelLabel(o);
-        return '<span class="chip' + (o.mode !== 'time' ? ' sun' : '') + '" data-i="' + i + '" title="Edit">' +
+        return '<span class="chip' + (o.mode !== 'time' ? ' sun' : '') + '" data-i="' + i + '" title="' + esc(t('edit')) + '">' +
           (o.mode !== 'time' ? icon(o.mode, 'sm') : '') + '<b>' + tokLabel(o) + '</b>' + (lv ? '<span class="x">' + lv + '</span>' : '') +
-          '<button type="button" data-rm="' + i + '" aria-label="Remove">' + icon('x', 'sm') + '</button></span>';
-      }).join('') + '<button type="button" class="tok-add" data-add>' + icon('plus', 'sm') + ' Add time</button>';
+          '<button type="button" data-rm="' + i + '" aria-label="' + esc(t('remove')) + '">' + icon('x', 'sm') + '</button></span>';
+      }).join('') + '<button type="button" class="tok-add" data-add>' + icon('plus', 'sm') + ' ' + esc(t('add_time')) + '</button>';
     }
     box._set = function (v) { toks = splitToks(v); pop.hidden = true; commit(); };
 
@@ -499,19 +502,19 @@
       var mode = o ? o.mode : 'time';
       pop.innerHTML =
         '<div class="seg" data-role="mode">' +
-          ['time', 'sunrise', 'sunset'].map(function (m) { return '<button type="button" data-m="' + m + '" aria-pressed="' + (m === mode) + '">' + (m === 'time' ? 'Time' : m === 'sunrise' ? 'Sunrise' : 'Sunset') + '</button>'; }).join('') +
+          ['time', 'sunrise', 'sunset'].map(function (m) { return '<button type="button" data-m="' + m + '" aria-pressed="' + (m === mode) + '">' + esc(t(m === 'time' ? 'm_time' : m === 'sunrise' ? 'm_sunrise' : 'm_sunset')) + '</button>'; }).join('') +
         '</div>' +
         '<div data-role="timebox"><input class="input" type="time" data-f="time" value="' + (o && o.mode === 'time' ? pad(o.h) + ':' + pad(o.m) : '') + '"></div>' +
         '<div data-role="offbox" class="grid2" hidden>' +
-          '<select class="input" data-f="dir"><option value="0">Exactly at</option><option value="1">After</option><option value="-1">Before</option></select>' +
-          '<input class="input" type="number" min="0" max="600" data-f="off" placeholder="minutes" inputmode="numeric">' +
+          '<select class="input" data-f="dir"><option value="0">' + esc(t('exactly_at')) + '</option><option value="1">' + esc(t('after')) + '</option><option value="-1">' + esc(t('before')) + '</option></select>' +
+          '<input class="input" type="number" min="0" max="600" data-f="off" placeholder="' + esc(t('minutes')) + '" inputmode="numeric">' +
         '</div>' +
         (showLevel ?
           '<div class="grid2" data-role="levelbox">' +
-            '<select class="input" data-f="lvl"><option value="">Just turn on</option>' + lv.map(function (l) { return '<option value="' + l.c + '">' + l.t + '</option>'; }).join('') + '</select>' +
-            '<input class="input" type="number" data-f="lvv" inputmode="decimal" placeholder="value" hidden>' +
+            '<select class="input" data-f="lvl"><option value="">' + esc(t('just_on')) + '</option>' + lv.map(function (l) { return '<option value="' + l.c + '">' + esc(t('lv_' + l.c)) + '</option>'; }).join('') + '</select>' +
+            '<input class="input" type="number" data-f="lvv" inputmode="decimal" placeholder="' + esc(t('value')) + '" hidden>' +
           '</div>' : '') +
-        '<div class="row"><button type="button" class="btn primary sm" data-p="ok">' + (idx >= 0 ? 'Update' : 'Add') + '</button><button type="button" class="btn sm" data-p="cancel">Cancel</button></div>';
+        '<div class="row"><button type="button" class="btn primary sm" data-p="ok">' + esc(idx >= 0 ? t('update') : t('add')) + '</button><button type="button" class="btn sm" data-p="cancel">' + esc(t('cancel')) + '</button></div>';
       pop.hidden = false;
       if (o && o.mode !== 'time') {
         $('[data-f=dir]', pop).value = o.off > 0 ? '1' : o.off < 0 ? '-1' : '0';
@@ -536,22 +539,22 @@
       }
     }
     function save() {
-      var m = curMode(), t;
+      var m = curMode(), tok;
       if (m === 'time') {
         var tv = $('[data-f=time]', pop).value;
-        if (!/^\d{2}:\d{2}$/.test(tv)) { toast('Pick a time', true); return; }
-        t = tv;
+        if (!/^\d{2}:\d{2}$/.test(tv)) { toast(t('v_pick_time'), true); return; }
+        tok = tv;
       } else {
         var dir = +$('[data-f=dir]', pop).value, mins = parseInt($('[data-f=off]', pop).value || '0', 10) || 0;
-        t = m + (dir && mins ? (dir > 0 ? '+' : '-') + mins : '');
+        tok = m + (dir && mins ? (dir > 0 ? '+' : '-') + mins : '');
       }
       var l = $('[data-f=lvl]', pop);
       if (l && l.value) {
         var val = $('[data-f=lvv]', pop).value;
-        if (val === '' || isNaN(+val)) { toast('Enter a value for the level', true); return; }
-        t += '>' + l.value + val;
+        if (val === '' || isNaN(+val)) { toast(t('v_level'), true); return; }
+        tok += '>' + l.value + val;
       }
-      if (editing >= 0) toks[editing] = t; else if (toks.indexOf(t) < 0) toks.push(t);
+      if (editing >= 0) toks[editing] = tok; else if (toks.indexOf(tok) < 0) toks.push(tok);
       pop.hidden = true; commit();
     }
     pop.addEventListener('click', function (e) {
@@ -587,7 +590,7 @@
           form.appendChild(h);
         }
       });
-      flash('Settings saved');
+      flash(t('t_settings_saved'));
     });
   }
 })();

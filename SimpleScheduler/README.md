@@ -66,6 +66,9 @@ If you prefer to have all the schedule always visible, you can easily achive tha
 Use the moon/sun button in the header to switch between light and dark at any time (remembered per device).
 To choose the default theme, enable *Dark theme by default* in the Settings panel (**dark_theme: true**).
 
+### Language
+The interface is available in **Khmer (ខ្មែរ)** and **English**. Change it in *Settings > General > Language* (Khmer is the default).
+
 ### Translation
 The default text language is English. They are very few words.
 If you want to translate them, you just need to take a look at the configuration section of the addon.
