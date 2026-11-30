@@ -1785,7 +1785,7 @@ class MikroTikService {
           );
         });
 
-        for (const conn of matching.slice(0, 60)) {
+        for (const conn of matching.slice(0, 400)) {
           const connId = conn['.id'] || conn.id;
           if (connId) {
             await this.makeRouterOsRequest(`/ip/firewall/connection/${connId}`, {
@@ -2437,7 +2437,8 @@ class MikroTikService {
    * Enforces per-device time slots on the router itself. Runs every 15 s and right after a save.
    *  - block_all : device is put in the `ha_blocked_users` list (tagged "HA Schedule") while the window is open
    *  - throttle  : a `HA-Throttle-<ip>` simple queue is created/updated while the window is open
-   * Entries created here are removed again when the window closes; manual blocks are never touched.
+   *  - block_games / block_websites : temporary "Sched Shield" firewall rules (see enforceScheduledShield)
+ * Entries created here are removed again when the window closes; manual blocks are never touched.
    */
   public async enforceSchedules(force = false): Promise<void> {
     if (this.isEnforcingSchedules && !force) return;
@@ -2448,9 +2449,10 @@ class MikroTikService {
       const cur = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
       const day = this.getDayOfWeek(now);
 
-      const [addr, qs] = await Promise.all([
+      const [addr, qs, fw] = await Promise.all([
         this.makeRouterOsRequest('/ip/firewall/address-list', { timeoutMs: 3500 }),
         this.makeRouterOsRequest('/queue/simple', { timeoutMs: 3500 }),
+        this.makeRouterOsRequest('/ip/firewall/filter', { timeoutMs: 3500 }).catch(() => null),
       ]);
       if (!Array.isArray(addr) || !Array.isArray(qs)) return;
 
@@ -2485,6 +2487,15 @@ class MikroTikService {
               console.log(`[MikroTik Schedule] Window closed, unblocking ${ip}`);
               await this.deleteRouterItem('/ip/firewall/address-list', id);
             }
+          }
+        }
+
+        // --- block_games / block_websites ---
+        if (Array.isArray(fw)) {
+          try {
+            await this.enforceScheduledShield(ip, st, active, fw);
+          } catch (e: any) {
+            console.warn(`[MikroTik Schedule] Shield enforcement failed for ${ip}:`, errMsg(e));
           }
         }
 
@@ -2531,8 +2542,8 @@ class MikroTikService {
    */
   private async applyShield(
     ip: string,
-    prefix: 'Game Shield' | 'Web Shield',
-    legacyPrefix: 'HA Game' | 'HA Web',
+    prefix: 'Game Shield' | 'Web Shield' | 'Sched Shield',
+    legacyPrefix: 'HA Game' | 'HA Web' | null,
     entries: Array<{ list: string; address: string; comment: string }>,
     rules: Array<{ body: Record<string, any>; optional?: boolean }>
   ): Promise<string[]> {
@@ -2541,7 +2552,7 @@ class MikroTikService {
       const existing = await this.makeRouterOsRequest('/ip/firewall/filter', { timeoutMs: 3500 });
       const old = (Array.isArray(existing) ? existing : []).filter((r: any) => {
         const c = String(r.comment || '');
-        return c.includes(`${prefix} [${ip}]`) || c.includes(`${legacyPrefix} [${ip}]`);
+        return c.includes(`${prefix} [${ip}]`) || (legacyPrefix !== null && c.includes(`${legacyPrefix} [${ip}]`));
       });
       for (const r of old) {
         const id = idOf(r);
@@ -2571,6 +2582,81 @@ class MikroTikService {
     return failures;
   }
 
+  /** Per-domain rules: FQDN address-list entry + wildcard TLS-SNI match (covers sub-domains / CDNs). */
+  private domainRules(
+    base: Record<string, any>,
+    prefix: string,
+    ip: string,
+    label: string,
+    listName: string,
+    domains: string[],
+    entries: Array<{ list: string; address: string; comment: string }>,
+    rules: Array<{ body: Record<string, any>; optional?: boolean }>
+  ) {
+    for (const domain of domains) {
+      entries.push({ list: listName, address: domain, comment: `${prefix}: ${label} (${domain})` });
+    }
+    rules.push({ body: { ...base, 'dst-address-list': listName, comment: `${prefix} [${ip}]: Block ${label} IP List` } });
+    for (const domain of domains) {
+      rules.push({
+        optional: true,
+        body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': `*${domain}`, comment: `${prefix} [${ip}]: Block ${label} (*${domain})` },
+      });
+    }
+  }
+
+  /** Bypass-closing rules shared by every shield: QUIC (HTTP/3) and DNS-over-TLS. */
+  private bypassRules(base: Record<string, any>, prefix: string, ip: string) {
+    return [
+      { body: { ...base, protocol: 'udp', 'dst-port': '443', comment: `${prefix} [${ip}]: Block QUIC Bypass` } },
+      { body: { ...base, protocol: 'tcp', 'dst-port': '853', comment: `${prefix} [${ip}]: Block DoT Bypass TCP` } },
+      { body: { ...base, protocol: 'udp', 'dst-port': '853', comment: `${prefix} [${ip}]: Block DoT Bypass UDP` } },
+    ];
+  }
+
+  private buildGameShield(ip: string, gameIds: string[], prefix: 'Game Shield' | 'Sched Shield') {
+    const entries: Array<{ list: string; address: string; comment: string }> = [];
+    const rules: Array<{ body: Record<string, any>; optional?: boolean }> = [];
+    const base = { chain: 'forward', action: 'drop', 'src-address': ip, disabled: false };
+    for (const gId of gameIds) {
+      const game = POPULAR_GAMES.find((g) => g.id === gId);
+      if (!game) continue;
+      this.domainRules(base, prefix, ip, game.name, `ha_game_${game.id}`, game.domains || [], entries, rules);
+      if (game.id === 'roblox') {
+        rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '49152-65535', comment: `${prefix} [${ip}]: Block Roblox UDP Ports` } });
+      } else if (game.id === 'minecraft') {
+        rules.push({ body: { ...base, protocol: 'tcp', 'dst-port': '25565', comment: `${prefix} [${ip}]: Block Minecraft Java 25565` } });
+        rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '19132', comment: `${prefix} [${ip}]: Block Minecraft Bedrock 19132` } });
+      }
+    }
+    if (rules.length > 0) rules.push(...this.bypassRules(base, prefix, ip));
+    return { entries, rules };
+  }
+
+  private buildWebShield(ip: string, websiteIds: string[], customDomains: string[], prefix: 'Web Shield' | 'Sched Shield') {
+    const entries: Array<{ list: string; address: string; comment: string }> = [];
+    const rules: Array<{ body: Record<string, any>; optional?: boolean }> = [];
+    const base = { chain: 'forward', action: 'drop', 'src-address': ip, disabled: false };
+    for (const wId of websiteIds) {
+      const site = POPULAR_WEBSITES.find((s) => s.id === wId);
+      if (!site) continue;
+      this.domainRules(base, prefix, ip, site.name, `ha_web_${site.id}`, site.domains || [], entries, rules);
+    }
+    if (customDomains.length > 0) {
+      const customListName = `ha_web_custom_${ip.replace(/\./g, '_')}`;
+      for (const clean of customDomains) {
+        entries.push({ list: customListName, address: clean, comment: `${prefix}: Custom (${clean})` });
+        rules.push({
+          optional: true,
+          body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': `*${clean}`, comment: `${prefix} [${ip}]: Custom (*${clean})` },
+        });
+      }
+      rules.push({ body: { ...base, 'dst-address-list': customListName, comment: `${prefix} [${ip}]: Custom Domains List` } });
+    }
+    if (rules.length > 0) rules.push(...this.bypassRules(base, prefix, ip));
+    return { entries, rules };
+  }
+
   // --- Popular Games Blocking ---
   public async setClientBlockedGames(ipOrMac: string, gameIds: string[]) {
     const client = this.ensureClientExists(ipOrMac);
@@ -2579,41 +2665,7 @@ class MikroTikService {
     gameIds = Array.isArray(gameIds) ? gameIds : [];
 
     if (this.config.host) {
-      const entries: Array<{ list: string; address: string; comment: string }> = [];
-      const rules: Array<{ body: Record<string, any>; optional?: boolean }> = [];
-      const base = { chain: 'forward', action: 'drop', 'src-address': ip, disabled: false };
-
-      for (const gId of gameIds) {
-        const game = POPULAR_GAMES.find((g) => g.id === gId);
-        if (!game) continue;
-        const listName = `ha_game_${game.id}`;
-        for (const domain of (game.domains || []).slice(0, 3)) {
-          entries.push({ list: listName, address: domain, comment: `Game Shield: ${game.name} (${domain})` });
-        }
-        rules.push({
-          body: { ...base, 'dst-address-list': listName, comment: `Game Shield [${ip}]: Block ${game.name} IP List` },
-        });
-        for (const domain of (game.domains || []).slice(0, 2)) {
-          rules.push({
-            optional: true,
-            body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': `*.${domain}`, comment: `Game Shield [${ip}]: Block ${game.name} (*.${domain})` },
-          });
-          rules.push({
-            optional: true,
-            body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': domain, comment: `Game Shield [${ip}]: Block ${game.name} (${domain})` },
-          });
-        }
-        if (game.id === 'roblox') {
-          rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '49152-65535', comment: `Game Shield [${ip}]: Block Roblox UDP Ports` } });
-        } else if (game.id === 'minecraft') {
-          rules.push({ body: { ...base, protocol: 'tcp', 'dst-port': '25565', comment: `Game Shield [${ip}]: Block Minecraft Java 25565` } });
-          rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '19132', comment: `Game Shield [${ip}]: Block Minecraft Bedrock 19132` } });
-        }
-      }
-      if (rules.length > 0) {
-        rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '443', comment: `Game Shield [${ip}]: Block QUIC Bypass` } });
-      }
-
+      const { entries, rules } = this.buildGameShield(ip, gameIds, 'Game Shield');
       console.log(`[MikroTik RouterOS] Syncing game block rules for ${ip}:`, gameIds);
       const failures = await this.applyShield(ip, 'Game Shield', 'HA Game', entries, rules);
       if (failures.length > 0) {
@@ -2645,50 +2697,7 @@ class MikroTikService {
     }
 
     if (this.config.host) {
-      const entries: Array<{ list: string; address: string; comment: string }> = [];
-      const rules: Array<{ body: Record<string, any>; optional?: boolean }> = [];
-      const base = { chain: 'forward', action: 'drop', 'src-address': ip, disabled: false };
-
-      if (websiteIds.length > 0 || customDomains.length > 0) {
-        rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '443', comment: `Web Shield [${ip}]: Block QUIC Bypass` } });
-      }
-
-      for (const wId of websiteIds) {
-        const site = POPULAR_WEBSITES.find((s) => s.id === wId);
-        if (!site) continue;
-        const listName = `ha_web_${site.id}`;
-        for (const domain of (site.domains || []).slice(0, 3)) {
-          entries.push({ list: listName, address: domain, comment: `Web Shield: ${site.name} (${domain})` });
-        }
-        rules.push({ body: { ...base, 'dst-address-list': listName, comment: `Web Shield [${ip}]: Block ${site.name} IP List` } });
-        for (const domain of (site.domains || []).slice(0, 2)) {
-          rules.push({
-            optional: true,
-            body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': `*.${domain}`, comment: `Web Shield [${ip}]: Block ${site.name} (*.${domain})` },
-          });
-          rules.push({
-            optional: true,
-            body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': domain, comment: `Web Shield [${ip}]: Block ${site.name} (${domain})` },
-          });
-        }
-      }
-
-      const customListName = `ha_web_custom_${ip.replace(/\./g, '_')}`;
-      for (const clean of customDomains) {
-        entries.push({ list: customListName, address: clean, comment: `Web Shield: Custom (${clean})` });
-        rules.push({
-          optional: true,
-          body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': `*.${clean}`, comment: `Web Shield [${ip}]: Custom (*.${clean})` },
-        });
-        rules.push({
-          optional: true,
-          body: { ...base, protocol: 'tcp', 'dst-port': '443', 'tls-host': clean, comment: `Web Shield [${ip}]: Custom (${clean})` },
-        });
-      }
-      if (customDomains.length > 0) {
-        rules.push({ body: { ...base, 'dst-address-list': customListName, comment: `Web Shield [${ip}]: Custom Domains List` } });
-      }
-
+      const { entries, rules } = this.buildWebShield(ip, websiteIds, customDomains, 'Web Shield');
       console.log(`[MikroTik RouterOS] Syncing website filters for ${ip}:`, websiteIds, customDomains);
       const failures = await this.applyShield(ip, 'Web Shield', 'HA Web', entries, rules);
       if (failures.length > 0) {
@@ -2708,17 +2717,54 @@ class MikroTikService {
     return this.clients.find((c) => c.ip_address === ip) || client;
   }
 
-  // --- Combined Content Filter Sync (Games + Websites + Custom) ---
-  public async setClientContentFilter(
-    ipOrMac: string,
-    gameIds: string[],
-    websiteIds: string[],
-    customDomains: string[]
-  ) {
-    const client = this.ensureClientExists(ipOrMac);
-    await this.setClientBlockedGames(client.ip_address, gameIds);
-    await this.setClientBlockedWebsites(client.ip_address, websiteIds, customDomains);
-    return client;
+  /** Signature of the schedule-driven shield last applied per IP (avoids re-pushing rules every 15 s). */
+  private scheduledShieldSig = new Map<string, string>();
+
+  /**
+   * Enforce `block_games` / `block_websites` time windows on the router. While a window is open a
+   * temporary "Sched Shield [ip]" rule set is installed (the device's saved selection, or every
+   * catalog game / social+messaging site when nothing is selected); when it closes the set is removed.
+   */
+  private async enforceScheduledShield(ip: string, st: any, active: RestrictionTimeSlot | undefined, fw: any[]) {
+    const wantGames = active?.action === 'block_games';
+    const wantWebs = active?.action === 'block_websites';
+    const gameIds: string[] = wantGames
+      ? (st.blocked_games?.length ? st.blocked_games : POPULAR_GAMES.map((g) => g.id))
+      : [];
+    const webIds: string[] = wantWebs
+      ? (st.blocked_websites?.length
+          ? st.blocked_websites
+          : POPULAR_WEBSITES.filter((w) => w.category === 'social_media' || w.category === 'messaging').map((w) => w.id))
+      : [];
+    const custom: string[] = wantWebs ? st.custom_blocked_domains || [] : [];
+
+    const existing = fw.filter((r: any) => String(r.comment || '').includes(`Sched Shield [${ip}]`));
+    const sig = JSON.stringify([gameIds, webIds, custom]);
+    const desired = gameIds.length + webIds.length + custom.length > 0;
+
+    if (!desired) {
+      if (existing.length > 0) {
+        console.log(`[MikroTik Schedule] Window closed, removing schedule shield for ${ip}`);
+        await this.applyShield(ip, 'Sched Shield', null, [], []);
+      }
+      this.scheduledShieldSig.delete(ip);
+      return;
+    }
+    if (existing.length > 0 && this.scheduledShieldSig.get(ip) === sig) return;
+
+    console.log(`[MikroTik Schedule] Applying "${active!.name}" shield for ${ip}: games=${gameIds.length} sites=${webIds.length}`);
+    const g = this.buildGameShield(ip, gameIds, 'Sched Shield');
+    const w = this.buildWebShield(ip, webIds, custom, 'Sched Shield');
+    const seen = new Set<string>();
+    const rules = [...g.rules, ...w.rules].filter((r) => {
+      const c = String(r.body.comment);
+      if (seen.has(c)) return false;
+      seen.add(c);
+      return true;
+    });
+    const failures = await this.applyShield(ip, 'Sched Shield', null, [...g.entries, ...w.entries], rules);
+    if (failures.length > 0) console.warn(`[MikroTik Schedule] ${failures.length} shield rule(s) rejected for ${ip}:`, failures.slice(0, 3));
+    else this.scheduledShieldSig.set(ip, sig);
   }
 
   public getFilterCatalog() {
@@ -3122,378 +3168,6 @@ class MikroTikService {
       message: active
         ? 'Panic Emergency Cutoff ACTIVATED: All WAN forwarded traffic is blocked!'
         : 'Panic Emergency Cutoff DEACTIVATED: Normal network forwarding restored.',
-    };
-  }
-
-  // --- Home Assistant Add-on & CasaOS App Manifest & Bundle Exporter ---
-
-  public getHomeAssistantPackage() {
-    const configYaml = `name: "MikroTik Manager"
-description: "Manage MikroTik RouterOS queues, multi-restriction schedules, firewall, popular games & website filtering, and live throughput in Home Assistant."
-version: "1.4.16"
-slug: "mikrotik_manager"
-url: "https://github.com/smarthomekh/hasaddon"
-init: false
-arch:
-  - aarch64
-  - amd64
-  - armv7
-  - armhf
-  - i386
-startup: application
-boot: auto
-panel_icon: "mdi:router-network"
-panel_title: "MikroTik"
-ingress: true
-ingress_port: 3000
-options:
-  router_host: "${this.config.host || '192.168.88.1'}"
-  router_port: ${this.config.port || 8443}
-  router_user: "${this.config.username || 'admin'}"
-  router_password: ""
-  use_ssl: ${this.config.use_ssl}
-  allow_insecure_cert: ${this.config.allow_insecure_cert}
-  poll_interval: 1000
-  demo_mode: false
-schema:
-  router_host: "str"
-  router_port: "int"
-  router_user: "str"
-  router_password: "password"
-  use_ssl: "bool"
-  allow_insecure_cert: "bool"
-  poll_interval: "int?"
-  demo_mode: "bool?"
-`;
-
-    const buildYaml = `build_from:
-  aarch64: "node:20-alpine"
-  amd64: "node:20-alpine"
-  armv7: "node:20-alpine"
-  armhf: "node:20-alpine"
-  i386: "node:20-alpine"
-`;
-
-    const buildJson = `{
-  "build_from": {
-    "aarch64": "node:20-alpine",
-    "amd64": "node:20-alpine",
-    "armv7": "node:20-alpine",
-    "armhf": "node:20-alpine",
-    "i386": "node:20-alpine"
-  }
-}
-`;
-
-    const dockerfile = `ARG BUILD_FROM=node:20-alpine
-FROM \${BUILD_FROM}
-
-ENV LANG=C.UTF-8 \\
-    PORT=3000
-
-# Install Node.js, npm, bash, curl, and jq if not already present
-RUN if ! command -v node >/dev/null 2>&1; then \\
-      apk add --no-cache nodejs npm bash curl jq; \\
-    else \\
-      apk add --no-cache bash curl jq; \\
-    fi
-
-WORKDIR /app
-
-# Copy all repository files (including pre-built dist)
-COPY . .
-
-# Install dependencies:
-# If pre-built dist/ is present, only install lightweight runtime dependencies (fast & zero memory crash).
-# Otherwise compile from source.
-RUN if [ -f "dist/server.js" ] && [ -f "dist/index.html" ]; then \\
-      echo "=== Pre-built dist detected. Installing lightweight runtime dependencies... ===" && \\
-      npm install --omit=dev --no-audit --no-fund; \\
-    else \\
-      echo "=== No pre-built dist found. Compiling from source... ===" && \\
-      npm install --unsafe-perm && \\
-      npm run build && \\
-      npm prune --production; \\
-    fi
-
-# Make startup script executable and fix line endings
-COPY run.sh /run.sh
-RUN sed -i 's/\r$//' /run.sh && chmod +x /run.sh
-
-ENV NODE_ENV=production
-
-EXPOSE 3000
-
-CMD [ "/run.sh" ]
-`;
-
-    const dockerComposeYaml = `name: mikrotik-manager
-
-services:
-  mikrotik-manager:
-    image: ghcr.io/smarthomekh/mikrotik-manager:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: mikrotik-manager
-    restart: unless-stopped
-    network_mode: bridge
-    ports:
-      - "3000:3000"
-    environment:
-      - PORT=3000
-      - ROUTER_HOST=${this.config.host || '192.168.88.1'}
-      - ROUTER_PORT=${this.config.port || 8443}
-      - ROUTER_USER=${this.config.username || 'admin'}
-      - ROUTER_PASSWORD=${this.config.password || ''}
-      - USE_SSL=${this.config.use_ssl}
-      - ALLOW_INSECURE_CERT=${this.config.allow_insecure_cert}
-      - DEMO_MODE=${this.config.mode === 'demo'}
-    volumes:
-      - /DATA/AppData/mikrotik-manager/data:/data
-    x-casaos:
-      envs:
-        - container: ROUTER_HOST
-          description:
-            en_us: "MikroTik Router IP address (e.g. 192.168.88.1)"
-        - container: ROUTER_PORT
-          description:
-            en_us: "RouterOS REST API port (8443 for HTTPS or 8282/80 for HTTP)"
-        - container: ROUTER_USER
-          description:
-            en_us: "RouterOS admin username"
-        - container: ROUTER_PASSWORD
-          description:
-            en_us: "RouterOS admin password"
-        - container: USE_SSL
-          description:
-            en_us: "Enable SSL HTTPS connection (true/false)"
-        - container: ALLOW_INSECURE_CERT
-          description:
-            en_us: "Accept self-signed router certificate (true/false)"
-        - container: DEMO_MODE
-          description:
-            en_us: "Enable demo simulation mode (false for live router)"
-      ports:
-        - container: "3000"
-          description:
-            en_us: "MikroTik Manager Web Interface Port"
-      volumes:
-        - container: /data
-          description:
-            en_us: "Persistent storage directory for router settings and client rules"
-
-x-casaos:
-  architectures:
-    - amd64
-    - arm64
-    - arm
-  main: mikrotik-manager
-  author: SmartHomeKH
-  category: Network
-  description:
-    en_us: "MikroTik RouterOS Gateway Manager for CasaOS: Live WAN/LAN bandwidth graphs, popular game blocking (Roblox, Minecraft, Fortnite, Free Fire, PUBG), social media & website filtering (TikTok, YouTube, Facebook), multi-time curfew locks, simple queues QoS, and firewall rule management."
-  developer: SmartHomeKH
-  icon: https://raw.githubusercontent.com/smarthomekh/hasaddon/main/icon.png
-  screenshot_link:
-    - https://raw.githubusercontent.com/smarthomekh/hasaddon/main/icon.png
-  tagline:
-    en_us: "MikroTik RouterOS Parental Control, QoS & Firewall Manager"
-  thumbnail: https://raw.githubusercontent.com/smarthomekh/hasaddon/main/icon.png
-  title:
-    en_us: "MikroTik Manager"
-  index: /
-  port_map: "3000"
-  scheme: http
-`;
-
-    const runSh = `#!/usr/bin/env sh
-set -e
-
-echo "[MikroTik Manager] Starting MikroTik Gateway Manager v1.4.16 (Home Assistant & CasaOS)..."
-
-CONFIG_PATH=/data/options.json
-
-if [ -f "$CONFIG_PATH" ]; then
-    echo "[MikroTik Manager] Home Assistant options.json detected at $CONFIG_PATH."
-else
-    echo "[MikroTik Manager] Running in standalone / CasaOS mode."
-fi
-
-export PORT="\${PORT:-3000}"
-export NODE_ENV=production
-
-cd /app
-
-if [ -f "dist/server.js" ]; then
-    echo "[MikroTik Manager] Launching pre-built production server on port \${PORT}..."
-    exec node dist/server.js
-elif [ -f "server.js" ]; then
-    echo "[MikroTik Manager] Launching server.js on port \${PORT}..."
-    exec node server.js
-elif [ -f "server.ts" ]; then
-    echo "[MikroTik Manager] Attempting to run server.ts with tsx on port \${PORT}..."
-    exec npx tsx server.ts
-else
-    echo "================================================================================"
-    echo "[MikroTik Manager] CRITICAL ERROR: No executable entrypoint found in /app!"
-    echo "Expected 'dist/server.js' or 'server.ts'."
-    echo "Please ensure your repository includes the compiled 'dist/' directory."
-    echo "================================================================================"
-    exit 1
-fi
-`;
-
-    const packageJsonContent = `{
-  "name": "mikrotik-manager",
-  "private": true,
-  "version": "1.4.16",
-  "type": "module",
-  "scripts": {
-    "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --outfile=dist/server.js --external:express --external:vite --external:dotenv --external:jszip",
-    "start": "node dist/server.js",
-    "clean": "rm -rf dist"
-  },
-  "dependencies": {
-    "dotenv": "^17.2.3",
-    "express": "^4.21.2",
-    "jszip": "^3.10.2"
-  },
-  "devDependencies": {
-    "@google/genai": "^2.4.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/express": "^4.17.21",
-    "@types/jszip": "^3.4.1",
-    "@types/node": "^22.14.0",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.1",
-    "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
-    "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
-    "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "tailwindcss": "^4.3.3",
-    "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.0"
-  }
-}
-`;
-
-    const haSensorsYaml = `# Add this to your Home Assistant configuration.yaml to extract live MikroTik metrics!
-rest:
-  - resource: http://localhost:3000/api/throughput
-    scan_interval: 2
-    sensor:
-      - name: "MikroTik WAN Download Rate"
-        value_template: "{{ (value_json.wan.rx_bps / 1000000) | round(2) }}"
-        unit_of_measurement: "Mbps"
-        icon: "mdi:download-network"
-      - name: "MikroTik WAN Upload Rate"
-        value_template: "{{ (value_json.wan.tx_bps / 1000000) | round(2) }}"
-        unit_of_measurement: "Mbps"
-        icon: "mdi:upload-network"
-  - resource: http://localhost:3000/api/status
-    scan_interval: 10
-    sensor:
-      - name: "MikroTik CPU Load"
-        value_template: "{{ value_json.info.cpu_load_percent }}"
-        unit_of_measurement: "%"
-        icon: "mdi:cpu-64-bit"
-      - name: "MikroTik Router Uptime"
-        value_template: "{{ value_json.info.uptime }}"
-        icon: "mdi:clock-outline"
-`;
-
-    const haLovelaceCardYaml = `type: vertical-stack
-title: MikroTik RouterOS Gateway
-cards:
-  - type: gauge
-    name: WAN Download Throughput
-    entity: sensor.mikrotik_wan_download_rate
-    min: 0
-    max: 500
-    needle: true
-    severity:
-      green: 0
-      yellow: 350
-      red: 450
-  - type: horizontal-stack
-    cards:
-      - type: entity
-        entity: sensor.mikrotik_wan_upload_rate
-        name: WAN Upload
-      - type: entity
-        entity: sensor.mikrotik_cpu_load
-        name: CPU Load
-  - type: custom:mini-graph-card
-    entities:
-      - entity: sensor.mikrotik_wan_download_rate
-        name: Download (Mbps)
-        color: '#00d26a'
-      - entity: sensor.mikrotik_wan_upload_rate
-        name: Upload (Mbps)
-        color: '#00a3ff'
-    line_width: 2
-    hours_to_show: 1
-    points_per_hour: 60
-`;
-
-    const repositoryYaml = `name: "SmartHomeKH Add-ons"
-url: "https://github.com/smarthomekh/hasaddon"
-maintainer: "SmartHomeKH"
-`;
-
-    const repositoryJson = `{
-  "name": "SmartHomeKH Add-ons",
-  "url": "https://github.com/smarthomekh/hasaddon",
-  "maintainer": "SmartHomeKH"
-}
-`;
-
-    const docsMd = `# MikroTik Manager (CasaOS & Home Assistant)
-
-Directly monitor and govern your MikroTik router inside **CasaOS** or **Home Assistant**:
-- **Popular Game Blocking**: 1-click block for Roblox, Minecraft, Fortnite, Free Fire, PUBG, Steam, and Mobile Legends.
-- **Website & Social Media Filter**: Block TikTok, YouTube, Instagram, Discord, Facebook, Reddit, and custom domains.
-- **Multi-Restriction Time Scheduler**: Configure multiple independent curfew and study windows per device.
-- **Simple Queues**: Set bandwidth caps per client or IP pool.
-- **Firewall Controls**: 1-click device internet cutoff via address-list and filter rules.
-- **Real-Time Throughput**: Live chart and gauges of WAN & LAN throughput.
-- **RouterOS v7 Support**: Works with standard RouterOS REST API on port 8443 (HTTPS) or 8282 (HTTP).
-
-## 1. Quick Install on CasaOS (1-Click)
-1. Open your **CasaOS** web dashboard.
-2. Open the **App Store** and click **Custom Install** (or "+").
-3. Click the **Import** icon in the top right corner of the dialog.
-4. Paste the content of \`docker-compose.yml\` and click **Submit**.
-5. Set your Router IP (\`192.168.88.1\`), Port (\`8443\`), User, and Password.
-6. Click **Install**. You can now launch MikroTik Manager directly from your CasaOS home screen!
-
-## 2. Installation in Home Assistant
-1. In Home Assistant, go to **Settings > Add-ons > Add-on Store**.
-2. Click three dots (top right) > **Repositories** > Add \`https://github.com/smarthomekh/hasaddon\`.
-3. Select **MikroTik Manager** (v1.4.1) and click **Install**.
-4. Set your Router IP, Username, and Password in the **Configuration** tab.
-5. Click **Start** and select **Show in sidebar**!
-`;
-
-    return {
-      'docker-compose.yml': dockerComposeYaml,
-      'config.yaml': configYaml,
-      'build.yaml': buildYaml,
-      'build.json': buildJson,
-      'repository.yaml': repositoryYaml,
-      'repository.json': repositoryJson,
-      Dockerfile: dockerfile,
-      'run.sh': runSh,
-      'package.json': packageJsonContent,
-      'DOCS.md': docsMd,
-      'homeassistant_sensors.yaml': haSensorsYaml,
-      'homeassistant_lovelace_card.yaml': haLovelaceCardYaml,
     };
   }
 }
