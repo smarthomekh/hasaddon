@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Simple Scheduler</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="app-header">
+  <div class="wrap">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <h1>Simple Scheduler <span class="ver">4.0</span></h1>
+    </div>
+    <div class="lang-switch" id="lang-switch" role="group" data-i18n-aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true" lang="en" title="English">EN</button>
+      <button type="button" data-lang="km" aria-pressed="false" lang="km" title="ភាសាខ្មែរ">ខ្មែរ</button>
+    </div>
+    <button class="btn primary" id="btn-new"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span data-i18n>New</span></button>
+  </div>
+</header>
+
+<nav class="tabbar" id="tabbar" data-i18n-aria-label="Main menu">
+  <button type="button" class="tab active" id="tab-list" aria-current="page"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="4.5" rx="1.6"/><rect x="3.5" y="10" width="17" height="4.5" rx="1.6"/><rect x="3.5" y="16" width="17" height="4.5" rx="1.6"/></svg><span data-i18n>Schedulers</span></button>
+  <button type="button" class="tab" id="btn-calendar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M14 14h2M8 17.2h2"/></svg><span data-i18n>Calendar</span></button>
+  <button type="button" class="tab" id="btn-logs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h5"/></svg><span data-i18n>Logs</span></button>
+  <button type="button" class="tab" id="btn-options"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span data-i18n>Settings</span></button>
+</nav>
+
+<main class="wrap">
+  <div class="infobar" id="infobar"></div>
+  <div class="list-head">
+    <h2 data-i18n>Your schedulers</h2>
+    <span class="count" id="list-count"></span>
+    <button class="btn small ghost" id="btn-new-group"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span data-i18n>New group</span></button>
+  </div>
+  <div class="list" id="list" data-container="root"></div>
+</main>
+
+<div class="editor" id="editor" role="dialog" aria-modal="true" aria-labelledby="ed-title">
+  <div class="ed-head">
+    <div class="wrap">
+      <button class="icon-btn" id="ed-back" data-i18n-aria-label="Close without saving"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <h2 id="ed-title">Edit scheduler</h2>
+      <span class="err" id="ed-err"></span>
+      <button class="btn primary" id="ed-save" data-i18n>Save</button>
+    </div>
+  </div>
+  <div class="ed-body" id="ed-body"></div>
+</div>
+
+<div class="cal" id="calendar" role="dialog" aria-modal="true" aria-labelledby="cal-title" hidden>
+  <div class="cal-bar">
+    <div class="cal-row">
+      <button class="icon-btn" id="cal-close" data-i18n-aria-label="Close calendar" data-i18n-title="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <h2 id="cal-title" data-i18n>Calendar</h2>
+      <span class="cal-sub" data-i18n>Typical week</span>
+      <span class="cal-zoom" role="group" data-i18n-aria-label="Vertical zoom">
+        <button class="icon-btn" id="cal-zoom-out" data-i18n-aria-label="Zoom out" data-i18n-title="Zoom out"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg></button>
+        <button class="icon-btn" id="cal-zoom-in" data-i18n-aria-label="Zoom in" data-i18n-title="Zoom in"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg></button>
+        <button class="icon-btn" id="cal-zoom-fit" data-i18n-aria-label="Whole day" data-i18n-title="Whole day"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg></button>
+      </span>
+      <div class="seg-ctl" id="cal-span" role="group" data-i18n-aria-label="Days shown"><button data-v="1" aria-pressed="false" data-i18n>Day</button><button data-v="7" aria-pressed="true" data-i18n>Week</button></div>
+    </div>
+  </div>
+  <div class="cal-tools">
+    <div class="seg-ctl" id="cal-wd" role="group" data-i18n-aria-label="Weekday" hidden></div>
+    <div class="cal-filters">
+      <select class="input cal-sel" id="cal-group" data-i18n-aria-label="Schedulers shown"></select>
+      <select class="input cal-sel" id="cal-color" data-i18n-aria-label="Color by">
+        <option value="sched" data-i18n>Color: scheduler</option>
+        <option value="group" data-i18n>Color: group</option>
+        <option value="domain" data-i18n>Color: entity type</option>
+      </select>
+      <label class="cal-chk"><input type="checkbox" id="cal-rec" checked> <span data-i18n>Recurring</span></label>
+      <label class="cal-chk"><input type="checkbox" id="cal-inv" checked> <span data-i18n>If false</span></label>
+      <label class="cal-chk"><input type="checkbox" id="cal-dis"> <span data-i18n>Disabled</span></label>
+      <span class="cal-count" id="cal-count"></span>
+    </div>
+  </div>
+  <div class="cal-head" id="cal-head"></div>
+  <div class="cal-scroll" id="cal-scroll">
+    <div class="cal-body" id="cal-body">
+      <div class="cal-grid" id="cal-grid"></div>
+      <div class="cal-pop" id="cal-pop" role="dialog" data-i18n-aria-label="Event details" hidden></div>
+    </div>
+  </div>
+  <div class="cal-legend">
+    <span><i class="lg"></i><span data-i18n>On period (on → off)</span></span>
+    <span><i class="lg pt"></i><span data-i18n>Single action (button, scene, script)</span></span>
+    <span><i class="lg rec"></i><span data-i18n>Recurring rule</span></span>
+    <span><i class="lg rail"></i><span data-i18n>Long period (4 h or more)</span></span>
+    <span><i class="lg more">+3</i><span data-i18n>More events: opens the day</span></span>
+    <span><i class="lg rnd"></i><span data-i18n>Random: base time, the fade is the window</span></span>
+    <span><i class="lg ifnot"></i><span data-i18n>Runs only if the condition is false</span></span>
+    <span><i class="lg sun"></i><span data-i18n>Sunrise / sunset of this week</span></span>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-logs" role="dialog" aria-modal="true" aria-labelledby="logs-title" hidden>
+  <div class="sheet-box">
+    <div class="sheet-head"><h2 id="logs-title" data-i18n>Logs</h2><button class="icon-btn" data-close data-i18n-aria-label="Close logs"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="log-tools">
+      <div class="seg-ctl" id="log-filter"><button data-v="all" aria-pressed="true" data-i18n>All</button><button data-v="warning" aria-pressed="false" data-i18n>Warnings</button><button data-v="error" aria-pressed="false" data-i18n>Errors</button></div>
+      <input class="input" id="log-q" data-i18n-placeholder="Search the log" autocomplete="off">
+    </div>
+    <div class="log-view" id="log-view" tabindex="0" data-i18n-aria-label="Log lines"></div>
+    <div class="sheet-foot"><span id="log-meta"></span><button class="btn small" id="log-clear" data-i18n>Clear log</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-options" role="dialog" aria-modal="true" aria-labelledby="opt-title" hidden>
+  <div class="sheet-box">
+    <div class="sheet-head"><h2 id="opt-title" data-i18n>Settings</h2><button class="icon-btn" data-close data-i18n-aria-label="Close settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="opt-body" id="opt-body"></div>
+    <div class="sheet-foot"><span></span><span style="display:flex;gap:8px"><button class="btn" data-close data-i18n>Cancel</button><button class="btn primary" id="opt-save" data-i18n>Save settings</button></span></div>
+  </div>
+</div>
+
+<div class="chooser" id="chooser" role="dialog" aria-modal="true" aria-labelledby="ch-title" hidden>
+  <div class="chooser-box">
+    <h2 id="ch-title" data-i18n>New scheduler</h2>
+    <p data-i18n>How should it repeat? You can’t change this later.</p>
+    <button class="type-opt" data-new="daily"><svg width="48" height="32" viewBox="0 0 48 32" fill="currentColor"><rect x="0" y="12" width="48" height="8" rx="4" opacity=".18"/><rect x="8" y="12" width="14" height="8" rx="4"/><rect x="30" y="12" width="10" height="8" rx="4"/></svg><b data-i18n>Daily</b><span data-i18n>Same times on the days you choose. Example: porch light on at sunset, off at 23:00.</span></button>
+    <button class="type-opt" data-new="weekly"><svg width="48" height="32" viewBox="0 0 48 32" fill="currentColor"><rect x="0" y="2" width="48" height="6" rx="3" opacity=".18"/><rect x="0" y="13" width="48" height="6" rx="3" opacity=".18"/><rect x="0" y="24" width="48" height="6" rx="3" opacity=".18"/><rect x="6" y="2" width="16" height="6" rx="3"/><rect x="14" y="13" width="24" height="6" rx="3"/><rect x="26" y="24" width="10" height="6" rx="3"/></svg><b data-i18n>Weekly</b><span data-i18n>A different plan for each day. Example: heating that differs on weekdays and weekends.</span></button>
+    <button class="type-opt" data-new="recurring"><svg width="48" height="32" viewBox="0 0 48 32" fill="currentColor"><rect x="0" y="12" width="48" height="8" rx="4" opacity=".18"/><rect x="4" y="12" width="5" height="8" rx="2.5"/><rect x="15" y="12" width="5" height="8" rx="2.5"/><rect x="26" y="12" width="5" height="8" rx="2.5"/><rect x="37" y="12" width="5" height="8" rx="2.5"/></svg><b data-i18n>Recurring</b><span data-i18n>Repeat every few minutes between two times. Example: water pump 10 minutes every hour.</span></button>
+    <button class="btn ghost" id="ch-cancel" style="justify-self:end" data-i18n>Cancel</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script id="initial-state" type="application/json">__INITIAL_STATE__</script>
+<!-- DEMO-MOCK -->
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
