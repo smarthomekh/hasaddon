@@ -1,0 +1,35 @@
+name: Inspect upstream Simple Scheduler image
+
+# Run once by hand (Actions tab > Run workflow). It only reads the upstream image
+# and prints where the web UI files live and how the app starts.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream image tag
+        default: "4.0.11"
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull image
+        run: docker pull ghcr.io/arthurdent75/simplescheduler:${{ inputs.tag }}
+
+      - name: Image config (entrypoint, cmd, user, ports, env)
+        run: |
+          docker inspect ghcr.io/arthurdent75/simplescheduler:${{ inputs.tag }} \
+            --format 'Entrypoint={{json .Config.Entrypoint}}{{"\n"}}Cmd={{json .Config.Cmd}}{{"\n"}}User={{json .Config.User}}{{"\n"}}WorkDir={{json .Config.WorkingDir}}{{"\n"}}Ports={{json .Config.ExposedPorts}}{{"\n"}}Env={{json .Config.Env}}'
+          docker history --no-trunc ghcr.io/arthurdent75/simplescheduler:${{ inputs.tag }} | head -40
+
+      - name: Find UI and app files
+        run: |
+          cid=$(docker create ghcr.io/arthurdent75/simplescheduler:${{ inputs.tag }})
+          docker export "$cid" | tar -t 2>/dev/null > /tmp/files.txt
+          echo "== html/js/css/template files =="
+          grep -E '\.(html|htm|js|css|jinja2?|tpl)$' /tmp/files.txt | grep -Ev 'node_modules|/usr/(lib|share)/|/site-packages/' | head -80
+          echo "== app directories =="
+          grep -E '^(app|opt|srv|data|usr/src|usr/local/bin|etc/services\.d|etc/cont-init\.d)/' /tmp/files.txt | head -80
+          echo "== executables in common places =="
+          grep -E '^(run\.sh|entrypoint|usr/bin/simple|app/)' /tmp/files.txt | head -40
+          docker rm "$cid" >/dev/null
