@@ -1,3 +1,8 @@
+**Version 4.1.0**
+- Redesigned web interface: simpler layout, labelled menu, "next event" line, editor in numbered steps with Advanced options
+- New language support: English and Khmer (switch in header and Settings)
+- New design with light/dark themes and a bottom menu bar on phones
+
 **Version 4.0.10**
 - Fix #220 (UI bug on mobile)
 - Fix #221 (Fahrenheit bug)
