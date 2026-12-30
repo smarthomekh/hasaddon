@@ -33,8 +33,9 @@ async function startServer() {
       }
     }
   }
-  // A password saved by older versions was the masked placeholder; it is useless, drop it.
-  if (savedConfig && isMasked(savedConfig.password)) delete savedConfig.password;
+  // Older versions could save the masked placeholder, or wipe the password to '' when settings were
+  // saved with the password box left blank. Drop either so the add-on option password applies again.
+  if (savedConfig && (savedConfig.password === '' || isMasked(savedConfig.password))) delete savedConfig.password;
 
   const HA_OPTIONS_PATH = '/data/options.json';
   let haOptions: any = null;
@@ -77,6 +78,11 @@ async function startServer() {
     if (process.env.ROUTER_PASSWORD) mergedConfig.password = process.env.ROUTER_PASSWORD;
     if (process.env.USE_SSL !== undefined) mergedConfig.use_ssl = process.env.USE_SSL === 'true' || process.env.USE_SSL === '1';
     if (process.env.ALLOW_INSECURE_CERT !== undefined) mergedConfig.allow_insecure_cert = process.env.ALLOW_INSECURE_CERT !== 'false' && process.env.ALLOW_INSECURE_CERT !== '0';
+  }
+
+  // Standalone / CasaOS: restore a missing password from the environment, for the same router only.
+  if (!mergedConfig.password && process.env.ROUTER_PASSWORD && mergedConfig.host === process.env.ROUTER_HOST) {
+    mergedConfig.password = process.env.ROUTER_PASSWORD;
   }
 
   if (mergedConfig.host) {

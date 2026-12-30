@@ -1985,7 +1985,8 @@ class MikroTikService {
     if (newConfig.host !== undefined) this.config.host = newConfig.host;
     if (newConfig.port !== undefined) this.config.port = Number(newConfig.port);
     if (newConfig.username !== undefined) this.config.username = newConfig.username;
-    if (newConfig.password !== undefined && newConfig.password !== '••••••••') {
+    // The settings form sends an empty string when the password box is left blank = keep the stored one.
+    if (newConfig.password && newConfig.password !== '••••••••') {
       this.config.password = newConfig.password;
     }
     if (newConfig.use_ssl !== undefined) this.config.use_ssl = Boolean(newConfig.use_ssl);
@@ -2015,7 +2016,7 @@ class MikroTikService {
     const host = (testCfg.host || this.config.host || '').trim();
     const port = Number(testCfg.port || this.config.port || (testCfg.use_ssl ? 8443 : 80));
     const username = (testCfg.username || this.config.username || 'admin').trim();
-    const password = testCfg.password !== undefined && testCfg.password !== '••••••••' ? testCfg.password : this.config.password;
+    const password = testCfg.password && testCfg.password !== '••••••••' ? testCfg.password : this.config.password;
     const use_ssl = testCfg.use_ssl !== undefined ? Boolean(testCfg.use_ssl) : (this.config.use_ssl ?? true);
     const allow_insecure_cert = testCfg.allow_insecure_cert !== undefined ? Boolean(testCfg.allow_insecure_cert) : true;
 
