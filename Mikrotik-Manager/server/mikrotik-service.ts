@@ -923,19 +923,41 @@ class MikroTikService {
     const newId = idOf(created);
     if (newId) {
       try {
-        const rules = await this.makeRouterOsRequest('/ip/firewall/filter', { timeoutMs: 3000 });
-        const firstId = Array.isArray(rules) && rules.length > 0 ? idOf(rules[0]) : undefined;
-        if (firstId && firstId !== newId) {
-          await this.makeRouterOsRequest('/ip/firewall/filter/move', {
-            method: 'POST',
-            body: { numbers: newId, destination: firstId },
-          });
-        }
+        await this.positionRules([newId], true);
       } catch (err: any) {
         console.warn(`[MikroTik RouterOS] Rule ${newId} created but could not be moved to top:`, errMsg(err));
       }
     }
     return created;
+  }
+
+  /**
+   * Put rules above the first static rule. Dynamic rules (e.g. the FastTrack counter dummy that
+   * RouterOS lists first) cannot be a `move` destination. Without `always`, nothing is moved unless
+   * one of the rules sits below a FastTrack / accept-established rule, where it never sees the traffic.
+   */
+  private async positionRules(ids: string[], always: boolean, table?: any[]): Promise<void> {
+    const rules = table ?? (await this.makeRouterOsRequest('/ip/firewall/filter', { timeoutMs: 3500 }));
+    if (!Array.isArray(rules)) return;
+    const mine = new Set(ids);
+    if (!always) {
+      const barrier = rules.findIndex(
+        (r: any) =>
+          !isTrue(r.dynamic) &&
+          !isTrue(r.disabled) &&
+          r.chain === 'forward' &&
+          (r.action === 'fasttrack-connection' ||
+            (r.action === 'accept' && String(r['connection-state'] || '').includes('established')))
+      );
+      if (barrier < 0 || !rules.slice(barrier + 1).some((r: any) => mine.has(idOf(r) as string))) return;
+    }
+    const target = rules.find((r: any) => !isTrue(r.dynamic) && !mine.has(idOf(r) as string));
+    const destination = idOf(target);
+    if (!destination) return;
+    await this.makeRouterOsRequest('/ip/firewall/filter/move', {
+      method: 'POST',
+      body: { numbers: ids.join(','), destination },
+    });
   }
 
   /** Request that only reports failure into `failures` instead of throwing (used for bulk rule batches). */
@@ -1770,7 +1792,10 @@ class MikroTikService {
     let killed = 0;
     try {
       // Query active connection tracking entries on RouterOS
-      const conns = await this.makeRouterOsRequest('/ip/firewall/connection', { timeoutMs: 3000 }).catch(() => null);
+      const conns = await this.makeRouterOsRequest(
+        '/ip/firewall/connection?.proplist=.id,src-address,dst-address,reply-src-address,reply-dst-address',
+        { timeoutMs: 8000 }
+      ).catch(() => null);
       if (Array.isArray(conns)) {
         const matching = conns.filter((c: any) => {
           const src = String(c['src-address'] || '');
@@ -1785,15 +1810,17 @@ class MikroTikService {
           );
         });
 
-        for (const conn of matching.slice(0, 400)) {
-          const connId = conn['.id'] || conn.id;
-          if (connId) {
-            await this.makeRouterOsRequest(`/ip/firewall/connection/${connId}`, {
-              method: 'DELETE',
-              timeoutMs: 1500,
-            }).catch(() => {});
-            killed++;
-          }
+        const connIds = matching.slice(0, 400).map(idOf).filter(Boolean) as string[];
+        for (let i = 0; i < connIds.length; i += 20) {
+          await Promise.all(
+            connIds.slice(i, i + 20).map((connId) =>
+              this.makeRouterOsRequest(`/ip/firewall/connection/${connId}`, { method: 'DELETE', timeoutMs: 1500 })
+                .then(() => {
+                  killed++;
+                })
+                .catch(() => {})
+            )
+          );
         }
         if (killed > 0) {
           console.log(`[MikroTik RouterOS] Flushed ${killed} active connection tracking entries for ${ip}`);
@@ -1933,7 +1960,8 @@ class MikroTikService {
       }
 
       // If standard REST returned error (400, 404, 405), invoke multi-strategy CLI fallback
-      if (res.status === 404 || res.status === 405 || res.status === 400) {
+      const duplicate = isAlreadyExistsError(new Error(res.raw));
+      if (!duplicate && (res.status === 404 || res.status === 405 || res.status === 400)) {
         const fallback = await this.tryRouterOsCliFallback(endpoint, method, sanitizedBody);
         if (fallback !== null) {
           this.config.connected = true;
@@ -1946,6 +1974,8 @@ class MikroTikService {
       const errDetail = typeof res.data === 'object' ? JSON.stringify(res.data) : res.raw || res.statusText;
       throw new Error(`RouterOS HTTP ${res.status}: ${errDetail}`);
     } catch (err: any) {
+      // The router answered (fallback already tried above where it applies): don't repeat the calls.
+      if (errMsg(err).startsWith('RouterOS HTTP')) throw err;
       if (method === 'PUT' || method === 'POST' || method === 'DELETE' || method === 'PATCH') {
         const fallback = await this.tryRouterOsCliFallback(endpoint, method, sanitizedBody).catch(() => null);
         if (fallback !== null) {
@@ -2457,6 +2487,17 @@ class MikroTikService {
       ]);
       if (!Array.isArray(addr) || !Array.isArray(qs)) return;
 
+      if (Array.isArray(fw)) {
+        const ours = fw
+          .filter((r: any) => !isTrue(r.disabled) && /^((Game|Web|Sched) Shield|HA (Game|Web|Cutoff)) \[|^HA Drop Blocked/.test(String(r.comment || '')))
+          .map((r: any) => idOf(r) as string);
+        if (ours.length > 0) {
+          await this.runWithFirewallLock(() => this.positionRules(ours, false)).catch((e) =>
+            console.warn('[MikroTik RouterOS] Could not reposition shield rules:', errMsg(e))
+          );
+        }
+      }
+
       let baseRuleChecked = false;
       for (const [ip, st] of Object.entries(this.persistedClientsState)) {
         if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) continue;
@@ -2551,34 +2592,64 @@ class MikroTikService {
     const failures: string[] = [];
     await this.runWithFirewallLock(async () => {
       const existing = await this.makeRouterOsRequest('/ip/firewall/filter', { timeoutMs: 3500 });
-      const old = (Array.isArray(existing) ? existing : []).filter((r: any) => {
+      const all: any[] = Array.isArray(existing) ? existing : [];
+      const old = all.filter((r: any) => {
         const c = String(r.comment || '');
         return c.includes(`${prefix} [${ip}]`) || (legacyPrefix !== null && c.includes(`${legacyPrefix} [${ip}]`));
       });
+
+      // Keep rules that are already correct; only delete stale ones and add missing ones.
+      const fields = ['chain', 'action', 'src-address', 'protocol', 'dst-port', 'tls-host', 'dst-address-list'];
+      const missing = new Map(rules.map((r) => [String(r.body.comment), r]));
+      const keptIds: string[] = [];
       for (const r of old) {
+        const want = missing.get(String(r.comment));
         const id = idOf(r);
-        if (id) await this.tryRouter(failures, `remove "${r.comment}"`, () => this.deleteRouterItem('/ip/firewall/filter', id));
+        if (!id) continue;
+        if (want && !isTrue(r.disabled) && fields.every((f) => String(r[f] ?? '') === String(want.body[f] ?? ''))) {
+          missing.delete(String(r.comment));
+          keptIds.push(id);
+        } else {
+          await this.tryRouter(failures, `remove "${r.comment}"`, () => this.deleteRouterItem('/ip/firewall/filter', id));
+        }
       }
 
-      for (const e of entries) {
-        await this.tryRouter(failures, `address-list ${e.list}/${e.address}`, () =>
-          this.makeRouterOsRequest('/ip/firewall/address-list', {
-            method: 'PUT',
-            body: { list: e.list, address: e.address, disabled: false, comment: e.comment },
-          })
-        );
+      if (entries.length > 0) {
+        const lists = await this.makeRouterOsRequest('/ip/firewall/address-list', { timeoutMs: 3500 }).catch(() => null);
+        const have = new Set((Array.isArray(lists) ? lists : []).map((a: any) => `${a.list}|${a.address}`));
+        for (const e of entries) {
+          if (have.has(`${e.list}|${e.address}`)) continue;
+          await this.tryRouter(failures, `address-list ${e.list}/${e.address}`, () =>
+            this.makeRouterOsRequest('/ip/firewall/address-list', {
+              method: 'PUT',
+              body: { list: e.list, address: e.address, disabled: false, comment: e.comment },
+            })
+          );
+        }
       }
 
-      for (const rule of rules) {
+      const addedIds: string[] = [];
+      for (const rule of missing.values()) {
         const sink: string[] = [];
-        await this.tryRouter(sink, String(rule.body.comment), () => this.addFirewallFilterRuleToRouter(rule.body));
+        await this.tryRouter(sink, String(rule.body.comment), async () => {
+          const created = await this.makeRouterOsRequest('/ip/firewall/filter', { method: 'PUT', body: rule.body });
+          const id = idOf(created);
+          if (id) addedIds.push(id);
+        });
         if (sink.length > 0) {
           if (rule.optional) console.warn('[MikroTik RouterOS] Optional rule skipped:', sink[0]);
           else failures.push(...sink);
         }
       }
 
-      if (rules.length > 0) await this.killClientConnections(ip);
+      const ids = [...keptIds, ...addedIds];
+      if (ids.length > 0) {
+        await this.tryRouter(failures, 'move shield rules above accept/fasttrack rules', () =>
+          this.positionRules(ids, addedIds.length > 0)
+        );
+      }
+
+      if (addedIds.length > 0) await this.killClientConnections(ip);
     });
     return failures;
   }
@@ -2623,11 +2694,10 @@ class MikroTikService {
       const game = POPULAR_GAMES.find((g) => g.id === gId);
       if (!game) continue;
       this.domainRules(base, prefix, ip, game.name, `ha_game_${game.id}`, game.domains || [], entries, rules);
-      if (game.id === 'roblox') {
-        rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '49152-65535', comment: `${prefix} [${ip}]: Block Roblox UDP Ports` } });
-      } else if (game.id === 'minecraft') {
-        rules.push({ body: { ...base, protocol: 'tcp', 'dst-port': '25565', comment: `${prefix} [${ip}]: Block Minecraft Java 25565` } });
-        rules.push({ body: { ...base, protocol: 'udp', 'dst-port': '19132', comment: `${prefix} [${ip}]: Block Minecraft Bedrock 19132` } });
+      for (const p of game.block_ports || []) {
+        rules.push({
+          body: { ...base, protocol: p.protocol, 'dst-port': p.ports, comment: `${prefix} [${ip}]: Block ${game.name} ${p.protocol.toUpperCase()} Ports` },
+        });
       }
     }
     if (rules.length > 0) rules.push(...this.bypassRules(base, prefix, ip));

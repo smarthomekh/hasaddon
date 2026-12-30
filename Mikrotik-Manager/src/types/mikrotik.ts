@@ -59,6 +59,8 @@ export interface PopularGameItem {
   name: string;
   category: 'battle_royale' | 'sandbox' | 'moba' | 'fps' | 'mobile_gaming';
   ports?: string;
+  /** Game server ports dropped for the device in addition to the domain rules. */
+  block_ports?: Array<{ protocol: 'tcp' | 'udp'; ports: string }>;
   domains: string[];
   description: string;
   icon_name: string;
