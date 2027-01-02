@@ -11,6 +11,7 @@ interface DeviceSpeedModalProps {
 
 const PRESETS = [
   { label: 'Uncapped (Full ISP Speed)', down: 'Uncapped', up: 'Uncapped', desc: 'No queue or throttling limits applied' },
+  { label: '30 Kbps (Almost Offline)', down: '30k', up: '30k', desc: 'Only light text messages; pages and video will not load properly' },
   { label: '2 Mbps (Strict Homework)', down: '2M', up: '512k', desc: 'Sufficient for text documents & audio only' },
   { label: '5 Mbps (Web & SD Video)', down: '5M', up: '1M', desc: 'Standard browsing, blocks 4K streaming' },
   { label: '10 Mbps (Full HD Stream)', down: '10M', up: '2M', desc: 'Smooth 1080p video, reasonable downloading' },
